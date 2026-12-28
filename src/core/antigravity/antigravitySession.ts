@@ -397,9 +397,11 @@ export class AntigravitySession implements ModelSession {
   }
 
   recordPath(): string | undefined;
-  recordPath(options: { refresh?: boolean }): string | undefined;
-  recordPath(): string | undefined {
-    return this.record?.path;
+  recordPath(options: { refresh?: boolean }): string | undefined | Promise<string | undefined>;
+  recordPath(options?: { refresh?: boolean }): string | undefined | Promise<string | undefined> {
+    const path = this.record?.path;
+    const saving = options?.refresh ? this.record?.saved() : undefined;
+    return saving ? saving.then(() => path) : path;
   }
 
   modelRef(): { provider: string; id: string } | undefined {
@@ -513,6 +515,7 @@ export class AntigravitySession implements ModelSession {
     void (async () => {
       await this.attaching?.catch(() => undefined);
       await Promise.all([live?.acp.close(), this.live?.acp.close(), this.toolServer.stop()]);
+      await this.record?.saved();
       this.retirement.resolve();
     })();
   }
@@ -1280,10 +1283,16 @@ export class AntigravitySession implements ModelSession {
     }
     this.emit({ type: "turn_end", taskId, ...(end.usage ? { usage: end.usage } : {}) });
     this.emit({ type: "turn_closed", ...(failure === undefined && text ? { text } : {}) });
-    turn.resolve();
     const waiting = this.afterSettle;
     this.afterSettle = [];
-    for (const done of waiting) done();
+    const settle = () => {
+      turn.resolve();
+      for (const done of waiting) done();
+    };
+    // Whoever waited for the turn finds all of it in its record.
+    const saving = this.record?.saved();
+    if (saving) void saving.then(settle);
+    else settle();
   }
 
   /** The model answered the turn's prompt: its record entry is written, and its read told. */

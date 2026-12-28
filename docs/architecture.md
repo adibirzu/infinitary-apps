@@ -487,6 +487,27 @@ A session of an older format version is written again when it opens, so its pict
 Spreading or cloning a picture block copies its bytes into memory; pass the block itself, or `withPictureOf` for a new one.
 `src/core/pi/openPictures.test.ts` holds that memory at rest does not grow by a picture's size.
 
+### Saving an open conversation
+
+While other programs write heavily to the same disk, one append to a session file can wait for seconds, and on the main thread each wait stops the whole app (#3070).
+So a running turn waits for its message to be saved, and the app does not:
+
+- **One thread saves them all** (`src/core/storage/sessionSaveThread.ts`), in the order asked, so a file has one writer and its lines keep their order.
+  Pi hands it each message a turn ends with, its words, an answer or a tool's result, through `saveMessagesWith`,
+  which `patches/@earendil-works__pi-coding-agent@1.10.0.patch` adds, and the Antigravity record hands it every entry.
+- **Nothing a message leads to starts before it is saved.**
+  Pi's agent loop waits for each message's save, so no model request and no tool call goes out for words the file does not hold, and a crash loses at most the one message being saved.
+  An input reads as read (`input_read`) once it is saved.
+- **A failed save fails its turn.**
+  The thread takes a half-written save back out of the file, and Pi takes the entry back out of the open conversation, so later entries never follow one the file lacks.
+  Antigravity's program goes on by itself, so its record keeps the entries a save could not write, in memory, and saves them ahead of the next ones.
+- **Whoever needs the whole file waits for it**:
+  `recordPath({ refresh: true })`, the end of an Antigravity turn, a session reopened from its file, and a quit.
+
+Pi's rarer entries, such as a summary, a model change or the contract stamp, are still appended on the main thread, each after the message being saved.
+Were the thread to answer nothing for a minute while one of them waits, it is taken for lost, its saves fail and the next save starts another.
+`src/core/pi/sessionSaves.integration.test.ts` and `tests/e2e/session-save-held.spec.ts` hold a save on a named pipe, which waits as a busy disk does.
+
 ## 6. Quota and routing
 
 - **Sensor**: in-process fetches against first-party usage/quota endpoints using Infinitary's app-scoped keys, once per enabled vault account through that account's own runtime (`AccountVault.resolveForQuota`; Pi's `getAuth` refreshes OAuth in-store).

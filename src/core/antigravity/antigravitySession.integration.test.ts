@@ -5,6 +5,8 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -22,6 +24,7 @@ import type { AgyScenario } from "../../../tests/helpers/agyStandIn";
 import { belowTaskScore } from "../../../tests/helpers/belowTaskScore";
 import { codingSpec } from "../../../tests/helpers/codingSession";
 import { crewmateToolDelegate } from "../../../tests/helpers/crewmateToolDelegate";
+import { holdFile } from "../../../tests/helpers/heldFile";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { CREWMATE_TOOLS } from "../pi/crewmateTaskTools";
 import { processRoots } from "../placed/processRoots";
@@ -1209,3 +1212,94 @@ describe("an Antigravity crewmate", () => {
 async function until(condition: () => boolean): Promise<void> {
   while (!condition()) await new Promise((resolve) => setImmediate(resolve));
 }
+
+// #3070: a disk busy with other programs' writes holds one save for seconds,
+// and the app goes on meanwhile. The issue's terms: whoever waited for a turn
+// finds all of it in the record, and a save that failed is lost to nobody.
+describe("an Antigravity crewmate's record on a disk that holds or refuses a save", () => {
+  const TURNS: AgyScenario = {
+    turns: [[{ say: "Read." }], [{ say: "Rebased." }], [{ say: "Tested." }]],
+  };
+  /** Each message's role and words, checking that every entry follows the one before it. */
+  const told = (text: string) => {
+    const [, ...entries] = text
+      .split("\n")
+      .filter(Boolean)
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            id: string;
+            parentId: string | null;
+            message?: { role: string; content: { text?: string }[] };
+          },
+      );
+    expect(entries.map((entry) => entry.parentId)).toEqual([
+      null,
+      ...entries.slice(0, -1).map((entry) => entry.id),
+    ]);
+    return entries.flatMap(({ message }) =>
+      message ? [`${message.role}: ${message.content.at(-1)?.text}`] : [],
+    );
+  };
+
+  it("goes on with the turn while a save is held, and ends the turn for its owner once the record holds it", async () => {
+    const run = setUp(TURNS);
+    const session = await run.start();
+    await session.prompt("Read the brief.");
+    const held = await holdFile(session.recordPath() as string);
+    try {
+      let ended = false;
+      const turn = session.prompt("Rebase the footer fix.").then(() => {
+        ended = true;
+      });
+      await until(() =>
+        run.events.some((event) => event.type === "turn_closed" && event.text === "Rebased."),
+      );
+      let refreshed = false;
+      const refreshing = Promise.resolve(session.recordPath({ refresh: true })).then(() => {
+        refreshed = true;
+      });
+      for (let tick = 0; tick < 50; tick += 1) await new Promise((next) => setTimeout(next));
+      expect(ended, "the turn's owner waits for its record").toBe(false);
+      expect(refreshed, "a reader that asks for all of it waits").toBe(false);
+      expect(await held.letGo(), "the main thread was free to let the file go").toBe("let go");
+      await turn;
+      await refreshing;
+      await expect
+        .poll(() => told(held.text()))
+        .toEqual([
+          "user: Read the brief.",
+          "assistant: Read.",
+          "user: Rebase the footer fix.",
+          "assistant: Rebased.",
+        ]);
+    } finally {
+      await held.putBack();
+    }
+  });
+
+  it("keeps what a failed save could not write, and saves it in its place with the next turn", async () => {
+    const run = setUp(TURNS);
+    const session = await run.start();
+    await session.prompt("Read the brief.");
+    const file = session.recordPath() as string;
+    // No program can append to a folder, whoever it runs as.
+    renameSync(file, `${file}.aside`);
+    mkdirSync(file);
+    await session.prompt("Rebase the footer fix.");
+    rmdirSync(file);
+    renameSync(`${file}.aside`, file);
+    expect(told(readFileSync(file, "utf8"))).toHaveLength(2);
+    expect(run.events.filter((event) => event.type === "turn_failed")).toEqual([]);
+
+    await session.prompt("Run the tests.");
+    expect(told(readFileSync(file, "utf8"))).toEqual([
+      "user: Read the brief.",
+      "assistant: Read.",
+      "user: Rebase the footer fix.",
+      "assistant: Rebased.",
+      "user: Run the tests.",
+      "assistant: Tested.",
+    ]);
+  });
+});

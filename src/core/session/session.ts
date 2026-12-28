@@ -592,7 +592,7 @@ export type ModelSession = {
   resume(): SessionResume | undefined;
   /** The app-owned transcript's path, undefined for a one-shot. */
   recordPath(): string | undefined;
-  /** A refresh finishes discovering and copying the client-owned tail before answering. */
+  /** A refresh answers once the transcript holds what was on its way there: a client-owned tail, or a save. */
   recordPath(options: { refresh?: boolean }): string | undefined | Promise<string | undefined>;
   modelRef(): { provider: string; id: string } | undefined;
   modelLabel(): string | undefined;

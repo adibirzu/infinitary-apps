@@ -1,0 +1,234 @@
+import * as path from "node:path";
+import {
+  MessageChannel,
+  type MessagePort,
+  receiveMessageOnPort,
+  Worker,
+} from "node:worker_threads";
+
+/**
+ * The thread that saves what a running turn says to its session file: Pi's
+ * messages (`saveMessagesWith`, docs/architecture.md, "Saving an open
+ * conversation") and Antigravity's record. While other programs write heavily
+ * to the same disk, one such append can wait for seconds, and on the main
+ * thread every wait held the whole app (#3070).
+ *
+ * - One thread runs every save, in the order asked, so a file has one writer
+ *   and its lines keep their order.
+ * - The thread calls the file system itself, never through Node's shared
+ *   file pool, so a save waiting on the disk holds up no other file read.
+ * - A save that fails is taken back out of the file, so what follows it
+ *   never joins half a line.
+ * - A save asked for keeps its process alive until it is answered, as a
+ *   pending file write would, and an idle thread keeps none alive.
+ */
+
+/** What one save adds to its session file. */
+export type SessionSave = {
+  file: string;
+  text: string;
+  /** The save makes the file, and fails when it is already there. */
+  first?: boolean;
+};
+
+/** Where the saved text starts in the file, in bytes, or why the file does not hold it. */
+export type SessionSaveOutcome = { offset: number } | { error: Error };
+
+/** A save asked for: `wait` holds the calling thread until its outcome was told. */
+export type AskedSave = { wait(): void };
+
+/**
+ * How long `wait` holds the main thread at most. The longest save on record
+ * took 25 s; past this the thread is taken for lost, and its saves fail.
+ */
+const WAIT_MS = 60_000;
+
+/**
+ * The save, as plain JavaScript a worker thread evaluates
+ * (`new Worker(..., { eval: true })`), like the transcript copier's pass: it
+ * needs no built file of its own.
+ */
+const CORE = `
+function sessionSaver(fs, path) {
+  return function save(ask) {
+    if (ask.first) fs.mkdirSync(path.dirname(ask.file), { recursive: true });
+    const fd = fs.openSync(ask.file, ask.first ? "wx" : "a");
+    try {
+      const offset = fs.fstatSync(fd).size;
+      try {
+        fs.writeFileSync(fd, ask.bytes);
+      } catch (error) {
+        try {
+          if (ask.first) fs.unlinkSync(ask.file);
+          // By its path: Windows cuts no file through a descriptor opened to append.
+          else fs.truncateSync(ask.file, offset);
+        } catch {}
+        throw error;
+      }
+      return offset;
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
+}
+`;
+
+const THREAD = `
+const { parentPort, workerData } = require("node:worker_threads");
+const save = sessionSaver(require("node:fs"), require("node:path"));
+parentPort.on("message", (ask) => {
+  let answer;
+  try {
+    answer = { id: ask.id, offset: save(ask) };
+    // Let go now: a picture's megabytes would wait for this idle thread's next collection.
+    ask.bytes.buffer.transfer(0);
+  } catch (error) {
+    answer = {
+      id: ask.id,
+      error: error && error.message ? error.message : String(error),
+      code: error && typeof error.code === "string" ? error.code : undefined,
+    };
+  }
+  workerData.answers.postMessage(answer);
+  // After the answer is on its way, so a main thread woken by this always finds it.
+  Atomics.add(workerData.answered, 0, 1);
+  Atomics.notify(workerData.answered, 0);
+});
+`;
+
+/** The save as the thread runs it, for a test to run on its own thread with a file system it chooses. */
+export function sessionSaverCore(
+  fs: typeof import("node:fs"),
+): (ask: { file: string; bytes: Uint8Array; first?: boolean }) => number {
+  // i18n-exempt: the saver's own source, which no person reads
+  return new Function(`${CORE}\nreturn sessionSaver;`)()(fs, path);
+}
+
+type Answer = { id: number; offset: number } | { id: number; error: string; code?: string };
+
+type Pending = {
+  file: string;
+  settled: (outcome: SessionSaveOutcome) => void;
+  /** Told once this save, and so every save asked before it, was told. */
+  after: (() => void)[];
+};
+
+/** A started thread, and how it answers: `answered` counts its answers, for a main thread that waits. */
+type Live = { worker: Worker; answers: MessagePort; answered: Int32Array };
+
+export class SessionSaveThread {
+  private live: Live | undefined;
+  private id = 0;
+  /** Saves asked and not yet told, oldest first. */
+  private readonly pending = new Map<number, Pending>();
+
+  constructor(private readonly program: string = `${CORE}\n${THREAD}`) {}
+
+  /**
+   * Saves `ask` on the thread and tells `settled` its outcome once, never
+   * before this returns. Throws when no thread can start.
+   */
+  save(ask: SessionSave, settled: (outcome: SessionSaveOutcome) => void): AskedSave {
+    const live = this.started();
+    const id = ++this.id;
+    const { text, ...where } = ask;
+    // An encoder's bytes, unlike a small Buffer's, are in memory of their own, which can be given away.
+    const bytes = new TextEncoder().encode(text);
+    live.worker.postMessage({ id, ...where, bytes }, [bytes.buffer]);
+    if (this.pending.size === 0) live.worker.ref();
+    this.pending.set(id, { file: ask.file, settled, after: [] });
+    return { wait: () => this.wait(id) };
+  }
+
+  /** Resolves once every save asked so far, of `file` or of any file, was told; undefined when none is pending. */
+  settling(file?: string): Promise<void> | undefined {
+    const last = [...this.pending.values()].findLast(
+      (save) => file === undefined || save.file === file,
+    );
+    return last && new Promise((resolve) => last.after.push(resolve));
+  }
+
+  private wait(id: number): void {
+    const until = performance.now() + WAIT_MS;
+    while (this.live && this.pending.has(id)) {
+      const live = this.live;
+      // Read before the answers are taken, so one that comes in between ends the wait at once.
+      const answered = Atomics.load(live.answered, 0);
+      this.take(live);
+      if (!this.pending.has(id)) return;
+      const left = until - performance.now();
+      if (left > 0) Atomics.wait(live.answered, 0, answered, left);
+      else {
+        void live.worker.terminate();
+        // i18n-exempt: a line in the app's own log, read in English like its others
+        this.lost(live, `a session save took longer than ${WAIT_MS} ms`);
+      }
+    }
+  }
+
+  /** Tells every answer the thread gave that the event loop has not brought yet. */
+  private take(live: Live): void {
+    for (;;) {
+      const next = receiveMessageOnPort(live.answers);
+      if (!next) return;
+      this.tell(live, next.message as Answer);
+    }
+  }
+
+  private tell(live: Live, answer: Answer): void {
+    const save = this.pending.get(answer.id);
+    if (!save) return;
+    this.pending.delete(answer.id);
+    if (this.pending.size === 0) live.worker.unref();
+    save.settled(
+      "error" in answer
+        ? { error: Object.assign(new Error(answer.error), { code: answer.code }) }
+        : { offset: answer.offset },
+    );
+    for (const done of save.after) done();
+  }
+
+  private lost(live: Live, why: string): void {
+    if (this.live !== live) return;
+    this.take(live);
+    this.live = undefined;
+    live.answers.close();
+    const saves = [...this.pending.values()];
+    this.pending.clear();
+    for (const save of saves) {
+      save.settled({ error: new Error(why) });
+      for (const done of save.after) done();
+    }
+  }
+
+  private started(): Live {
+    if (this.live) return this.live;
+    const { port1: answers, port2 } = new MessageChannel();
+    const answered = new Int32Array(new SharedArrayBuffer(4));
+    const worker = new Worker(this.program, {
+      eval: true,
+      workerData: { answers: port2, answered },
+      transferList: [port2],
+    });
+    const live = { worker, answers, answered };
+    answers.on("message", (answer: Answer) => this.tell(live, answer));
+    worker.on("error", (error) => this.lost(live, error.message));
+    // i18n-exempt: a line in the app's own log, read in English like its others
+    worker.on("exit", () => this.lost(live, "the session save thread stopped"));
+    // After the listeners: adding a port's or a worker's first listener refs it
+    // in Node. Only the worker keeps the process alive, while a save is pending,
+    // so a thread that dies is still heard of.
+    answers.unref();
+    worker.unref();
+    this.live = live;
+    return live;
+  }
+}
+
+let shared: SessionSaveThread | undefined;
+
+/** The process's one save thread, started at its first save. */
+export function sessionSaveThread(): SessionSaveThread {
+  shared ??= new SessionSaveThread();
+  return shared;
+}

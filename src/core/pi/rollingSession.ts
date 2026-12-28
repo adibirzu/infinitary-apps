@@ -260,8 +260,17 @@ export class PiRollingSession implements ModelSession {
     return sessionFile ? { backend: "pi", sessionFile } : undefined;
   }
 
-  recordPath(): string | undefined {
-    return this.session.sessionFile;
+  recordPath(): string | undefined;
+  recordPath(options: { refresh?: boolean }): string | undefined | Promise<string | undefined>;
+  recordPath(options?: { refresh?: boolean }): string | undefined | Promise<string | undefined> {
+    const file = this.session.sessionFile;
+    const saving = options?.refresh ? this.session.sessionManager.whenSaved() : undefined;
+    return saving
+      ? saving.then(
+          () => file,
+          () => file,
+        )
+      : file;
   }
 
   isStreaming(): boolean {
@@ -969,7 +978,7 @@ export class PiRollingSession implements ModelSession {
    * A user message reached the model's context. Agent state already holds
    * it and Pi persists it right after the listeners, so the tree's current
    * leaf is the entry it follows, and its read names the entry Pi saved it
-   * as once the listeners return. A save that failed stops the prompt
+   * as once the file holds that entry. A save that failed stops the prompt
    * before its model request, so it reads nothing: the input never
    * reached the model. The first
    * one of a prompt is the prompt itself; later ones are steers queued into
@@ -999,14 +1008,19 @@ export class PiRollingSession implements ModelSession {
         .getEntries()
         .find((entry) => entry.type === "message" && entry.message === message);
       if (!saved) return;
-      for (const listener of this.readListeners) {
-        listener({
-          type: "input_read",
-          textSha256: item.textSha256,
-          entry: `id:${manager.getSessionId()}/${saved.id}`,
-          ...(order ? { order } : {}),
-        });
-      }
+      const tellRead = () => {
+        for (const listener of this.readListeners) {
+          listener({
+            type: "input_read",
+            textSha256: item.textSha256,
+            entry: `id:${manager.getSessionId()}/${saved.id}`,
+            ...(order ? { order } : {}),
+          });
+        }
+      };
+      const saving = manager.whenSaved();
+      if (saving) void saving.then(tellRead, () => {});
+      else tellRead();
     });
   }
 }
