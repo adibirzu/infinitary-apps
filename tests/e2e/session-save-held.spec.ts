@@ -76,10 +76,10 @@ test("the window answers while the disk holds the first mate's save, and a quit 
       await expect.poll(() => reached(words), { timeout: 60_000 }).toBe(true);
       // The recorder writes a stall down once it has ended.
       await mainProcessSettled(app.app);
-      const stalls = readFreezes(paths.freezeRecordPath).filter(
-        (stall) => Date.parse(stall.at) >= from,
-      );
-      const longest = stalls.toSorted((a, b) => (b.wallMs ?? 0) - (a.wallMs ?? 0))[0];
+      const stalls = readFreezes(paths.freezeRecordPath)
+        .filter((stall) => "wallMs" in stall)
+        .filter((stall) => Date.parse(stall.at) >= from);
+      const longest = stalls.toSorted((a, b) => b.wallMs - a.wallMs)[0];
       console.log(
         `[held save] ${letGo}; ${stalls.length} stalls of the main thread since the hold began, the longest ${
           longest ? `${longest.wallMs} ms with ${longest.cpuMs} ms of its own work` : "none"
