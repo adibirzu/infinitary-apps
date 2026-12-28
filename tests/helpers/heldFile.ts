@@ -9,12 +9,14 @@ const HOLD_LIMIT_S = 5;
  * The file's words go to `$1.kept` while a named pipe stands in its place, whose
  * open waits until somebody reads it. Reading goes on until the test puts the
  * file back, so whatever is saved meanwhile arrives in the order it was saved.
+ * It says the file was let go only once it reads, so no write waits after that.
  */
 const HOLD = `
 mv "$1" "$1.kept" && mkfifo "$1" && echo held
-if read -r -t "$2" go; then echo "let go"; else echo "held to its limit"; fi
-exec 3<>"$1"
-exec cat <&3 >>"$1.kept"
+if read -r -t "$2" go; then said="let go"; else said="held to its limit"; fi
+exec 3<>"$1" 4>>"$1.kept"
+echo "$said"
+exec cat <&3 >&4
 `;
 
 /**
@@ -53,17 +55,20 @@ export async function holdFile(
   });
   await line(0);
   const kept = `${file}.kept`;
+  holder.stdin.on("error", () => {});
+  const letGo = async () => {
+    holder.stdin.write("go\n");
+    return (await line(1)) as "let go" | "held to its limit";
+  };
   return {
-    letGo: async () => {
-      holder.stdin.on("error", () => {});
-      holder.stdin.write("go\n");
-      return (await line(1)) as "let go" | "held to its limit";
-    },
+    letGo,
     text: () => readFileSync(kept, "utf8"),
     putBack: async () => {
+      // In this order: a write that finds the pipe with nobody reading it waits for good.
+      await letGo();
+      if (existsSync(kept)) renameSync(kept, file);
       holder.kill("SIGKILL");
       await ended;
-      if (existsSync(kept)) renameSync(kept, file);
     },
   };
 }
