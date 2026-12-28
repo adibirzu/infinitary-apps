@@ -85,6 +85,26 @@ describe("a session's saves", () => {
     await expect.poll(held.text).toBe(FIRST + SECOND + THIRD);
   });
 
+  it("is waited for with what its owner saves next, as it is told", async () => {
+    const crew = file();
+    const thread = new SessionSaveThread();
+    thread.save({ file: crew, text: FIRST, first: true }, () => {
+      thread.save({ file: crew, text: SECOND }, () => {});
+    });
+    await thread.settling(crew);
+    expect(fs.readFileSync(crew, "utf8")).toBe(FIRST + SECOND);
+  });
+
+  it("lets whoever waits for it go on when its owner throws at the outcome", async () => {
+    const thread = new SessionSaveThread();
+    const asked = thread.save({ file: file(), text: FIRST, first: true }, () => {
+      throw new Error("the owner's own fault");
+    });
+    const waits = thread.settling();
+    expect(() => asked.wait()).toThrow("the owner's own fault");
+    await waits;
+  });
+
   it("can be waited for in place, by a caller that must have it before it goes on", async () => {
     const crew = file();
     const thread = new SessionSaveThread();

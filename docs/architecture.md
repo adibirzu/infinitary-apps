@@ -502,7 +502,7 @@ So a running turn waits for its message to be saved, and the app does not:
   The thread takes a half-written save back out of the file, and Pi takes the entry back out of the open conversation, so later entries never follow one the file lacks.
   Antigravity's program goes on by itself, so its record keeps the entries a save could not write, in memory, and saves them ahead of the next ones.
 - **Whoever needs the whole file waits for it**:
-  `recordPath({ refresh: true })`, the end of an Antigravity turn, a session reopened from its file, and a quit.
+  `recordPath({ refresh: true })`, the end of an Antigravity turn, a session's close, which a purge waits for before it removes the file, a session reopened from its file, and a quit.
 
 Pi's rarer entries, such as a summary, a model change or the contract stamp, are still appended on the main thread, each after the message being saved.
 Were the thread to answer nothing for a minute while one of them waits, it is taken for lost, its saves fail and the next save starts another.

@@ -196,7 +196,7 @@ describe("a turn whose session file the disk holds", () => {
 });
 
 it("fails the turn when its save fails, keeps nothing of it, and the next turn goes on from before", async () => {
-  const { stub, open, session, events } = await world();
+  const { stub, open: reopen, session, events } = await world();
   await session.prompt("How is the crew?", undefined, "first");
   const file = String(session.recordPath());
   const asked = stub.requests.length;
@@ -210,6 +210,12 @@ it("fails the turn when its save fails, keeps nothing of it, and the next turn g
 
   await session.prompt("And now?", undefined, "second");
   expect(reads(events)).toEqual(["first", "second"]);
+  const open = JSON.stringify(stub.requests.at(-2)?.body.messages);
+  expect(open).toContain("And now?");
+  expect(open, "the open conversation forgot them too").not.toContain("Words the disk refused.");
+  expect(session.servedState()?.prompt?.prefix, "its record counts none of them").toMatchObject({
+    messageCount: ["system", ...TURN].length,
+  });
   const text = readFileSync(file, "utf8");
   expect(text).not.toContain("Words the disk refused.");
   expect(rolesOf(text)).toEqual(TWO_TURNS);
@@ -217,14 +223,14 @@ it("fails the turn when its save fails, keeps nothing of it, and the next turn g
 
   session.dispose();
   await session.closed();
-  const again = await open(session.resume());
+  const again = await reopen(session.resume());
   await again.session.prompt("And after a restart?");
   const sent = JSON.stringify(stub.requests.at(-2)?.body.messages);
   expect(sent).toContain("And now?");
   expect(sent).not.toContain("Words the disk refused.");
 });
 
-it("opens a conversation let go in the middle of a save only once the file holds it", async () => {
+it("closes a conversation let go in the middle of a save, and opens it again, only once the file holds it", async () => {
   const { stub, open, session } = await world();
   await session.prompt("How is the crew?");
   const file = String(session.recordPath());
@@ -239,12 +245,18 @@ it("opens a conversation let go in the middle of a save only once the file holds
   await saving(session);
   const resume = session.resume();
   session.letGoNow?.();
-  await session.closed();
+  const closed = vi.fn();
+  const closing = session.closed().then(closed);
 
   const opening = open(resume);
   for (let tick = 0; tick < 50; tick += 1) await new Promise((next) => setTimeout(next));
   expect(readFileSync(file, "utf8")).not.toContain("Words on their way to disk.");
+  expect(
+    closed,
+    "a purge that waits for the close removes no file still to come",
+  ).not.toHaveBeenCalled();
   expect(await held.letGo()).toBe("let go");
+  await closing;
   const again = await opening;
   await again.session.prompt("And after?");
   expect(JSON.stringify(stub.requests.at(-2)?.body.messages)).toContain(

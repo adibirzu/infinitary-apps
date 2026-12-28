@@ -27,6 +27,7 @@ import type {
 import { ShellCalls } from "../session/shellCalls";
 import { claimStagingFolder, type StagingFolder } from "../session/stagingFolders";
 import { CLAUDE_SEAT_TOOL_SERVER } from "../storage/sessionReader";
+import { sessionSaveThread } from "../storage/sessionSaveThread";
 import { asTaskProgram } from "../taskPrograms";
 import { ACP_AUTH_REQUIRED, AcpConnection, AcpError, AcpTimeout, isRecord } from "./acpConnection";
 import {
@@ -268,7 +269,8 @@ type Running = {
   /** The program sent a failed step's message (`PROGRAM_ERROR_STEP`). */
   programError?: boolean;
 };
-type Turn = { kind: "idle" } | Running;
+/** `saving`: the turn ended, and its record is still on its way to disk, so no other starts yet. */
+type Turn = { kind: "idle" } | { kind: "saving" } | Running;
 
 export const defaultAgyLaunch: AgyLaunch = (env) => {
   const command = resolveAgyExecutable(env);
@@ -719,17 +721,15 @@ export class AntigravitySession implements ModelSession {
       throw new Error(ANTIGRAVITY_WORDS.noTools);
     }
     const live: Live = { acp, sessionId };
+    const recordPath = AntigravityRecord.pathIn(this.recordDir, sessionId);
+    // An earlier session of the conversation may still have its last words on the way to its record.
+    await sessionSaveThread().settling(recordPath);
     await this.chooseModel(live, opened);
     // No await from here to `this.live`: the model `chooseModel` confirmed is
     // the one the first prompt runs on.
     if (this.id !== sessionId || !this.record) {
       this.id = sessionId;
-      this.record = new AntigravityRecord(
-        AntigravityRecord.pathIn(this.recordDir, sessionId),
-        sessionId,
-        cwd,
-        this.deps.now,
-      );
+      this.record = new AntigravityRecord(recordPath, sessionId, cwd, this.deps.now);
     }
     if (this.spec.shape.turns === "rolling") this.record.stamp(this.spec.shape.record.stamp);
     this.live = live;
@@ -1263,7 +1263,7 @@ export class AntigravitySession implements ModelSession {
     // answered while its cancel was on the way.
     const cut = cutOf(turn);
     const end = cut !== undefined ? { usage: ending.usage, cancelled: true, cut } : ending;
-    this.turn = { kind: "idle" };
+    this.turn = { kind: "saving" };
     this.deps.onTurn?.(false);
     const taskId = this.spec.owner;
     const text = this.record?.openText().trim() || undefined;
@@ -1283,11 +1283,10 @@ export class AntigravitySession implements ModelSession {
     }
     this.emit({ type: "turn_end", taskId, ...(end.usage ? { usage: end.usage } : {}) });
     this.emit({ type: "turn_closed", ...(failure === undefined && text ? { text } : {}) });
-    const waiting = this.afterSettle;
-    this.afterSettle = [];
     const settle = () => {
+      this.turn = { kind: "idle" };
       turn.resolve();
-      for (const done of waiting) done();
+      for (const done of this.afterSettle.splice(0)) done();
     };
     // Whoever waited for the turn finds all of it in its record.
     const saving = this.record?.saved();

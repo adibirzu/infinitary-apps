@@ -1,17 +1,44 @@
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index 38d008107175bdd3b508b9972bd4117fc0434f2d..1908701fdc52b0128c0ce43044b2488dbc0c7a89 100644
+index 38d008107175bdd3b508b9972bd4117fc0434f2d..5c39f14b7aab94d6f3cd67e508106cbf32cd9b3d 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js	
-@@ -840,7 +840,11 @@ export class AgentSession {
-                 event.message.role === "assistant" ||
-                 event.message.role === "toolResult") {
-                 // Regular LLM message - persist as SessionMessageEntry
+@@ -830,17 +830,28 @@ export class AgentSession {
+         // Handle session persistence
+         if (event.type === "message_end") {
+             let entryId;
+-            // Check if this is a custom message from extensions
+-            if (event.message.role === "custom") {
+-                // Persist as CustomMessageEntry
+-                entryId = this.sessionManager.appendCustomMessageEntry(event.message.customType, event.message.content, event.message.display, event.message.details);
+-            }
+-            else if (event.message.role === "system" ||
+-                event.message.role === "user" ||
+-                event.message.role === "assistant" ||
+-                event.message.role === "toolResult") {
+-                // Regular LLM message - persist as SessionMessageEntry
 -                entryId = this.sessionManager.appendMessage(event.message);
-+                entryId = this.sessionManager.appendMessage(event.message, true);
-+                // The turn goes on once the file holds its message, and fails when it cannot.
-+                const saved = this.sessionManager.whenSaved();
-+                if (saved)
-+                    await saved;
++            try {
++                // Check if this is a custom message from extensions
++                if (event.message.role === "custom") {
++                    // Persist as CustomMessageEntry
++                    entryId = this.sessionManager.appendCustomMessageEntry(event.message.customType, event.message.content, event.message.display, event.message.details);
++                }
++                else if (event.message.role === "system" ||
++                    event.message.role === "user" ||
++                    event.message.role === "assistant" ||
++                    event.message.role === "toolResult") {
++                    // Regular LLM message - persist as SessionMessageEntry
++                    entryId = this.sessionManager.appendMessage(event.message, true);
++                    // The turn goes on once the file holds its message, and fails when it cannot.
++                    const saved = this.sessionManager.whenSaved();
++                    if (saved)
++                        await saved;
++                }
++            }
++            catch (error) {
++                // The agent took the message in before this: it keeps only what the file holds.
++                this._refreshFinalizedContext();
++                throw error;
              }
              if (entryId)
                  this._entryIdsByMessage.set(event.message, entryId);

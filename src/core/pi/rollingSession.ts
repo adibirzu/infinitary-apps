@@ -839,7 +839,10 @@ export class PiRollingSession implements ModelSession {
     this.servedPrefix.release();
     this.options.shellCalls?.close();
     this.session.dispose();
-    this.markClosed();
+    // A run let go of can leave its last message on the way to disk, and the store is free only after it.
+    const saving = this.session.sessionManager.whenSaved();
+    if (saving) void saving.then(this.markClosed, this.markClosed);
+    else this.markClosed();
   }
 
   closed(): Promise<void> {

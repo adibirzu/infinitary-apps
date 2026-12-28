@@ -33,6 +33,7 @@ import type { ActionGateAsk } from "../policy/gateCall";
 import type { ModelSession, SessionEvent, SessionResume, SessionSpec } from "../session/session";
 import { type BoundTool, bindTools, boundTool } from "../session/tools";
 import { readSession, sessionAssistantLines, sessionToolCalls } from "../storage/sessionReader";
+import { sessionSaveThread } from "../storage/sessionSaveThread";
 import { TASK_OOM_SCORE_ADJ } from "../taskPrograms";
 import { AntigravityOffers } from "./antigravityModels";
 import { ANTIGRAVITY_WINDOWS_SHELL, ANTIGRAVITY_WORDS } from "./antigravitySession";
@@ -1259,12 +1260,19 @@ describe("an Antigravity crewmate's record on a disk that holds or refuses a sav
       const refreshing = Promise.resolve(session.recordPath({ refresh: true })).then(() => {
         refreshed = true;
       });
+      let detached = false;
+      const detaching = session.detach().then(() => {
+        detached = true;
+      });
       for (let tick = 0; tick < 50; tick += 1) await new Promise((next) => setTimeout(next));
       expect(ended, "the turn's owner waits for its record").toBe(false);
       expect(refreshed, "a reader that asks for all of it waits").toBe(false);
+      expect(detached, "so does whoever lets go of it").toBe(false);
+      expect(session.isStreaming(), "the turn is not over").toBe(true);
+      await expect(session.prompt("Run the tests.")).rejects.toThrow(ANTIGRAVITY_WORDS.busy);
       expect(await held.letGo(), "the main thread was free to let the file go").toBe("let go");
-      await turn;
-      await refreshing;
+      await Promise.all([turn, refreshing, detaching]);
+      expect(session.isStreaming()).toBe(false);
       await expect
         .poll(() => told(held.text()))
         .toEqual([
@@ -1273,6 +1281,36 @@ describe("an Antigravity crewmate's record on a disk that holds or refuses a sav
           "user: Rebase the footer fix.",
           "assistant: Rebased.",
         ]);
+    } finally {
+      await held.putBack();
+    }
+  });
+
+  it("reopens a conversation only once the record holds what its last session left to save", async () => {
+    const run = setUp({ ...TURNS, resume: true });
+    const first = await run.start();
+    await first.prompt("Read the brief.");
+    // Another conversation's held save keeps the thread from this one's, whose record stays readable.
+    const other = join(run.recordDir, "other.jsonl");
+    writeFileSync(other, "");
+    const held = await holdFile(other);
+    try {
+      sessionSaveThread().save({ file: other, text: "{}\n" }, () => {});
+      const left = first.prompt("Rebase the footer fix.");
+      await until(() => run.events.filter((event) => event.type === "turn_closed").length === 2);
+      first.dispose();
+      let opened = false;
+      const opening = run.start(first.resume()).then((session) => {
+        opened = true;
+        return session;
+      });
+      await until(() => run.log().some((entry) => entry.method === "session/resume"));
+      for (let tick = 0; tick < 50; tick += 1) await new Promise((next) => setTimeout(next));
+      expect(opened, "the record is read only once all of it is there").toBe(false);
+      expect(await held.letGo()).toBe("let go");
+      const second = await opening;
+      await Promise.all([left, second.prompt("Run the tests.")]);
+      expect(told(readFileSync(second.recordPath() as string, "utf8"))).toHaveLength(6);
     } finally {
       await held.putBack();
     }

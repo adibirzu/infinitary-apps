@@ -696,8 +696,9 @@ export type ModelSession = {
   /**
    * Lets go at once, for a turn that ignored its stop: nothing more is
    * written to the saved conversation, `closed` resolves without waiting for
-   * what ignored the stop, and the open prompt may never settle. A backend
-   * whose `dispose` already does that leaves it out.
+   * what ignored the stop, though a message already on its way to the file
+   * lands there first, and the open prompt may never settle. A backend whose
+   * `dispose` already does that leaves it out.
    */
   letGoNow?(): void;
   /**

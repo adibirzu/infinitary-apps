@@ -38,8 +38,9 @@ export type SessionSaveOutcome = { offset: number } | { error: Error };
 export type AskedSave = { wait(): void };
 
 /**
- * How long `wait` holds the main thread at most. The longest save on record
- * took 25 s; past this the thread is taken for lost, and its saves fail.
+ * How long `wait` holds the main thread at most. The longest a busy disk held
+ * a conversation's save on record is 14 s; past this the thread is taken for
+ * lost, and its saves fail.
  */
 const WAIT_MS = 60_000;
 
@@ -140,12 +141,16 @@ export class SessionSaveThread {
     return { wait: () => this.wait(id) };
   }
 
-  /** Resolves once every save asked so far, of `file` or of any file, was told; undefined when none is pending. */
+  /**
+   * Resolves once no save of `file`, or of any file, is pending, those its
+   * owner asked for as it was told of an earlier one included; undefined when
+   * none is.
+   */
   settling(file?: string): Promise<void> | undefined {
     const last = [...this.pending.values()].findLast(
       (save) => file === undefined || save.file === file,
     );
-    return last && new Promise((resolve) => last.after.push(resolve));
+    return last && new Promise((resolve) => last.after.push(() => resolve(this.settling(file))));
   }
 
   private wait(id: number): void {
@@ -180,12 +185,21 @@ export class SessionSaveThread {
     if (!save) return;
     this.pending.delete(answer.id);
     if (this.pending.size === 0) live.worker.unref();
-    save.settled(
+    this.settle(
+      save,
       "error" in answer
         ? { error: Object.assign(new Error(answer.error), { code: answer.code }) }
         : { offset: answer.offset },
     );
-    for (const done of save.after) done();
+  }
+
+  /** Whoever waits for the save goes on even when its owner throws at the outcome. */
+  private settle(save: Pending, outcome: SessionSaveOutcome): void {
+    try {
+      save.settled(outcome);
+    } finally {
+      for (const done of save.after) done();
+    }
   }
 
   private lost(live: Live, why: string): void {
@@ -195,10 +209,7 @@ export class SessionSaveThread {
     live.answers.close();
     const saves = [...this.pending.values()];
     this.pending.clear();
-    for (const save of saves) {
-      save.settled({ error: new Error(why) });
-      for (const done of save.after) done();
-    }
+    for (const save of saves) this.settle(save, { error: new Error(why) });
   }
 
   private started(): Live {
