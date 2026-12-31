@@ -2,6 +2,7 @@ import { appendFileSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { inspect } from "node:util";
+import { takeUpCarriedProxy } from "@core/helper/carriedProxy";
 import { runCli } from "@core/helper/cli";
 import { buildIdentityOf } from "@core/helper/sourceBuild";
 import { watchWorkRunStop } from "@core/helper/windowsTask";
@@ -187,6 +188,12 @@ async function prepareOnWindows(): Promise<boolean> {
   return true;
 }
 
+/** Only the service it set up here has a kept proxy: a run started by hand has its own terminal's environment. */
+export async function takeUpWorkProxy(args: readonly string[]): Promise<void> {
+  if (args[0] === "run" && args.includes("--background"))
+    await takeUpCarriedProxy(workContext().place.dataDir);
+}
+
 /** `mainDir` is where the main process's built entries are, the task command's among them. */
 export function runWorkMode(args: readonly string[], mainDir: string): void {
   // No Dock icon, no menu bar, never brought forward: macOS lists it as
@@ -276,7 +283,11 @@ export function runWorkMode(args: readonly string[], mainDir: string): void {
 
   const guardHost = silenceGuardHost(
     createSilenceGuardSpawner(join(mainDir, "silenceGuardProcess.js")),
-    { packaged: app.isPackaged, setting: settingFrom(process.env, "SILENCE_GUARD") },
+    {
+      packaged: app.isPackaged,
+      setting: settingFrom(process.env, "SILENCE_GUARD"),
+      reading: settingFrom(process.env, "MEMORY_READING"),
+    },
   );
   // The yes at this computer asks its person with a notification while the work runs here.
   const ask = askNotification({ isolated, packaged: app.isPackaged });

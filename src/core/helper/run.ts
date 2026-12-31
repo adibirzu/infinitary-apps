@@ -21,6 +21,7 @@ import { runAntigravityMultiAccount, runComingSoonProviders } from "@shared/prov
 import { someRemoteAllowed } from "@shared/remoteAccess";
 import {
   DISK_ORDER,
+  DISK_TASKS_ORDER,
   FSEVENTSD_AUTO_OFF_ORDER,
   FSEVENTSD_RESTART_ORDER,
   RESOURCE_ORDER,
@@ -89,6 +90,7 @@ import {
 import { setAsideOnWork } from "../homeMove/setAside";
 import { hostEnv } from "../hostEnv";
 import { containerAppsHere } from "../placed/containerApps";
+import { guardsCrewPrograms } from "../placed/crewPrograms";
 import { startCrewWatch } from "../placed/crewWatch";
 import { diskPausesAt } from "../placed/diskPauses";
 import { readAutoRestart, withAutomatic } from "../placed/fseventsdAutoRestart";
@@ -116,7 +118,7 @@ import { startQuestionWatch } from "../privacy/questionWatch";
 import { restClock } from "../restClock";
 import { beginRunNote } from "../runNote";
 import { guardLogOf, startServerGuard } from "../silence/serverSide";
-import { tellsHome } from "../silence/toHome";
+import { tellsHome, tellsHomeOfStops } from "../silence/toHome";
 import { CopyAccess } from "../standby/copyAccess";
 import { readStandbyState, StandbyKeeper } from "../standby/keeper";
 import { StandbyLockKeeper } from "../standby/lock";
@@ -132,9 +134,11 @@ import {
   tailscaleReport,
 } from "../tailscale/privateNetwork";
 import { keptRoots, runKeptJobHere } from "../tasks/keptRunning";
+import { FIRST_MATE_LEFT_DIR } from "../tasks/leftBehind";
 import { leftBehindHere } from "../tasks/leftoverPrograms";
 import { runInTerminal } from "../terminalStep/opener";
-import { deleteTree } from "../workspace/workspaceService";
+import { keepWorkBelowUi } from "../workPriority";
+import { deleteTree } from "../workspace/deleteTree";
 import { readAutomaticStartup, retireStrays, separateMac } from "./background";
 import { type CleanUpResult, LEFT_CLAUDE_ACCOUNTS, signOutLeftClaude } from "./cleanUp";
 import type { Conversations } from "./conversations";
@@ -225,6 +229,9 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
     say(helperWords.notJoined);
     return { ok: false, reason: "not-joined" };
   }
+  // On a separate Mac crewmates' commands and the app's git run at this run's own priority.
+  const followWhereHomeIs = () => keepWorkBelowUi(!separateMac(dataDir, options.interfaces));
+  followWhereHomeIs();
   const log = options.log ?? workLog(dataDir);
   const step = startSteps(log);
   step("run-note");
@@ -413,6 +420,7 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
     ...(questionWatch ? { privacyWaits: questionWatch.reading } : {}),
     owners: { shells: (group) => shellGroups.of(group) },
   });
+  const unguardCrew = guardsCrewPrograms({ shellGroups, loadLine });
   // The one PlacedTasks of this run, which the conversations write through,
   // so the open tasks it keeps in memory see every close (docs/helper.md).
   const placedTasks = new PlacedTasks(dataDir, worktreesDirOf(dataDir));
@@ -427,6 +435,8 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
   // "What a close leaves"), which the home lists and a cleanup look acts on.
   const leftBehind = leftBehindHere({
     tasksDir: placedTasks.tasksDir,
+    // And what a first mate here could not stop before it moved away or stepped down.
+    firstMateLeftDir: join(dataDir, FIRST_MATE_LEFT_DIR),
     closed: (task) => placedTasks.has(task) && placedTasks.state(task).closed,
     runs: () => loadLine.snapshot().runs,
   });
@@ -816,7 +826,6 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
           // The changes its home listed, which decide whether a report hands files on.
           homeChanges: () => link.state().homeChanges,
           ...(runNote.endedUnexpectedly ? { lastRunEndedUnexpectedly: true as const } : {}),
-          belowUi: !separateMac(dataDir, options.interfaces),
           // Read off an unpackaged app only, as Exa Free's address (`exaFreeUrl`).
           packaged,
         }),
@@ -852,6 +861,7 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
     // A stop asked for: what it cuts is a stop's cut, even past the let-go limit.
     runNote.end();
     guard?.stop();
+    unguardCrew();
     // The home hears this computer leave before anything here lets go: it
     // stops reading it as in reach and placing work on it, and every request
     // still waiting on the home is refused. The conversations hear the stop
@@ -1056,6 +1066,7 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
           ...(said.name ? { name: said.name } : {}),
           ...(said.onHomeMac === null ? {} : { onHomeMac: said.onHomeMac }),
         });
+        followWhereHomeIs();
       } catch (error) {
         say(
           helperWords.welcomeNotSaved(
@@ -1163,6 +1174,10 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
       if (channel === DISK_ORDER) {
         const [receipt] = resourceOrders[DISK_ORDER].request.parse(args);
         return resources.readDisk(receipt);
+      }
+      if (channel === DISK_TASKS_ORDER) {
+        const [request] = resourceOrders[DISK_TASKS_ORDER].request.parse(args);
+        return resources.readTaskSpace(request);
       }
       if (channel === FSEVENTSD_RESTART_ORDER) {
         const [expected, turnOn] = resourceOrders[FSEVENTSD_RESTART_ORDER].request.parse(args);
@@ -1352,6 +1367,8 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
   });
   // A move that handed the work over before a restart cut its last step short.
   homeMove.finishHandOvers();
+  // One a restart cut short earlier, whose old home may never ask after it.
+  homeMove.watchUndos();
   step("last-update-and-policy");
   void Promise.all([checkingRollback, policyOwner]).then(
     ([, owner]) => {
@@ -1382,6 +1399,7 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
           listsChange(link.state().homeChanges, MANAGED_POLICY),
       });
       guard?.tells(tellsHome(link));
+      guard?.tellsStops(tellsHomeOfStops(link));
       step("dialing-home");
       link.start(remoteSignal);
     },

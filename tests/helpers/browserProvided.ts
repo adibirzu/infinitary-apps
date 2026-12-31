@@ -190,7 +190,14 @@ export type GuardMediaReading = {
  */
 export type GuardCaptureCase = {
   wants: "camera" | "microphone" | "both";
-  path: "own" | "frame's own" | "borrowed from a frame" | "webkitGetUserMedia" | "getUserMedia";
+  path:
+    | "own"
+    | "frame's own"
+    | "borrowed from a frame"
+    | "webkitGetUserMedia"
+    | "getUserMedia"
+    | "two calls"
+    | "two calls, one older";
   copy:
     | "none"
     | "track clone"
@@ -283,6 +290,7 @@ declare module "vitest/browser" {
       source: string,
       argument?: unknown,
     ): Promise<unknown>;
+    startFramesWithout(interfaces: string[] | null): Promise<void>;
     holdTouchInFrame(frame: string, selector: string, holdMs: number): Promise<void>;
     pressTouchInFrame(frame: string, selector: string): Promise<void>;
     releaseTouch(): Promise<void>;

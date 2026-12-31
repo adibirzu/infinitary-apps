@@ -210,6 +210,8 @@ data class PhoneTask(
      */
     val crewFiling: CrewFiling? = null,
     val backlogSince: Double? = null,
+    /** A plan the captain saved: its start brings the plan's card back and builds nothing; null otherwise and from an older home. */
+    val savedPlan: Boolean? = null,
     /**
      * INF-8452: "assigned" for a task assigned to the first mate, "handed" once its start handed it over
      * (`taskViewSchema.firstmate`); null on every other task and from an older Mac.
@@ -429,7 +431,22 @@ data class PhoneTask(
         }
     }
 
-    data class RunsOn(val label: String, val source: String, val reason: String?)
+    data class RunsOn(val label: String, val source: String, val reason: String?) {
+        companion object {
+            /**
+             * Where a task runs is always the computer's own words: its label and reason are worded from the facts
+             * beside them, and the computer's this computer names that computer, never the phone (`PhoneWords.line`).
+             */
+            fun read(value: JsonElement, home: String? = null): RunsOn = PhoneFields.of(value).let { r ->
+                fun fact(key: String) = runCatching { r.objOr(key, PhoneSaid::read) }.getOrNull()
+                RunsOn(
+                    PhoneWords.line(r.string("label"), fact("labelSaid"), true, home),
+                    r.string("source"),
+                    r.stringOr("reason")?.let { PhoneWords.line(it, fact("reasonSaid"), true, home) },
+                )
+            }
+        }
+    }
     data class Policies(val delivery: Choice<String>, val autonomy: Choice<Boolean>, val rigor: Care) {
         data class Choice<Value>(val value: Value, val source: String)
         data class Care(val value: String, val source: String, val requested: String?)
@@ -669,7 +686,7 @@ data class PhoneTask(
             if (startAttempt?.phase == "preparing" || startAttempt?.phase == "checking") return PhoneMessages.phoneWorkStateStarting()
             if (blockedBy.isNotEmpty()) return PhoneMessages.phoneWorkStateWaitingOnTask()
             // Working though no crewmate holds it, as the Mac's row and summary read a task handed to the first mate.
-            if (status == "open" && firstmate == "handed") return "${PhoneMessages.phoneWorkStateWorking()} · ${PhoneMessages.taskStatusWithFirstmate()}"
+            if (status == "open" && firstmate == "handed") return "${PhoneMessages.phoneWorkStateWorking()}${FACT_GAP}${PhoneMessages.taskStatusWithFirstmate()}"
             if (status == "open") return if (startPolicy == "on-request") PhoneMessages.phoneWorkStateBacklog() else PhoneMessages.phoneWorkStateQueued()
             return when (activity) {
                 "running" -> PhoneMessages.phoneWorkStateWorking()
@@ -753,6 +770,7 @@ data class PhoneTask(
                 filingNew = f.boolOr("filingNew"),
                 crewFiling = f.objOr("crewFiling") { CrewFiling(PhoneFields.of(it).string("state")) },
                 backlogSince = f.doubleOr("backlogSince"),
+                savedPlan = f.boolOr("savedPlan"),
                 firstmate = f.stringOr("firstmate"),
                 pinnedAt = f.doubleOr("pinnedAt"),
                 tags = f.listOr("tags", Tag::read),
@@ -767,7 +785,7 @@ data class PhoneTask(
                 },
                 repo = f.objOr("repo") { val r = PhoneFields.of(it); Repo(r.string("name"), r.stringOr("branch"), r.stringOr("into")) },
                 cards = f.listOr("cards", CardRow::read),
-                runsOn = f.objOr("runsOn") { val r = PhoneFields.of(it); RunsOn(r.string("label"), r.string("source"), r.stringOr("reason")) },
+                runsOn = f.objOr("runsOn") { RunsOn.read(it, home) },
                 policies = f.objOr("policies") {
                     val p = PhoneFields.of(it)
                     Policies(
