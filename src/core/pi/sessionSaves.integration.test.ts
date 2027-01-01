@@ -424,26 +424,48 @@ describe.each([
     expectOneChain(text);
   });
 
-  it("is answered before a steer's request that goes on in the same turn", async () => {
-    // A disk nearly full refuses a long result and still takes the short messages after it.
+  const NO_SPACE = "ENOSPC: no space left on device, write";
+  /** A disk nearly full, which refuses the first results and answers and takes the other messages. */
+  const refuseResults = (count: number) => {
     const append = SessionManager.prototype.appendMessage;
-    let refused = 0;
+    let asked = 0;
     vi.spyOn(SessionManager.prototype, "appendMessage").mockImplementation(function (
       this: SessionManager,
       ...args
     ) {
-      if (args[0].role === "toolResult" && refused++ === 0)
-        throw Object.assign(new Error("ENOSPC: no space left on device, write"), {
-          code: "ENOSPC",
-        });
+      if (args[0].role === "toolResult" && asked++ < count)
+        throw Object.assign(new Error(NO_SPACE), { code: "ENOSPC" });
       return append.apply(this, args);
     });
-    const { session, events, toolCalls, bodies } = await open(() => {
-      if (toolCalls() === 1) void session.steer("And this?");
+  };
+  /** The conversation, whose first tool call hears a steer as it runs. */
+  const steered = async () => {
+    const talk = await open(() => {
+      if (talk.toolCalls() === 1) void talk.session.steer("And this?");
     });
+    return talk;
+  };
+
+  it("is answered before a steer's request that goes on in the same turn", async () => {
+    refuseResults(1);
+    const { session, events, bodies } = await steered();
     await session.prompt("Synthetic tool work");
-    expect(failures(events)).toEqual(["ENOSPC: no space left on device, write"]);
+    expect(failures(events)).toEqual([NO_SPACE]);
     const sent = asking(bodies(), "And this?");
+    expect(sent.split(UNANSWERED_CALL_TEXT)).toHaveLength(2);
+    expect(sent).not.toContain("No result provided");
+    expectOneChain(readFileSync(String(session.recordPath()), "utf8"));
+  });
+
+  it("ends the prompt when the disk refuses the answer too, and the next one answers it", async () => {
+    refuseResults(2);
+    const { session, bodies } = await steered();
+    await expect(session.prompt("Synthetic tool work")).rejects.toMatchObject({ code: "ENOSPC" });
+    expect(asking(bodies(), "And this?"), "no request goes out with the call unanswered").toBe("");
+    expect(session.takeUndeliveredSteers()).toEqual(["And this?"]);
+
+    await session.prompt("And now?");
+    const sent = asking(bodies(), "And now?");
     expect(sent.split(UNANSWERED_CALL_TEXT)).toHaveLength(2);
     expect(sent).not.toContain("No result provided");
     expectOneChain(readFileSync(String(session.recordPath()), "utf8"));

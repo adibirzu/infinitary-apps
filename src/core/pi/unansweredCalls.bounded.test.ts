@@ -6,9 +6,10 @@ import { answerUnansweredCalls, UNANSWERED_CALL_TEXT } from "./unansweredCalls";
  * The rule: before a conversation's next request, every tool call in it has
  * exactly one answer, right after the message that made it, whatever was saved
  * in between; nothing said later is lost or moved; and a disk that refuses an
- * answer leaves the conversation as it was. Checked on Pi's own
- * `SessionManager` for every mix of up to three calls and saved results, with
- * up to three later entries of every kind in every order.
+ * answer leaves the open conversation as it was. Checked on Pi's own
+ * `SessionManager`, in memory, for every mix of up to three calls and saved
+ * results, with up to three later entries of every kind in every order. What a
+ * file opened again reads after a refusal part way is not checked.
  */
 
 const AT = Date.parse("2027-01-02T09:41:07.312Z");
@@ -129,24 +130,41 @@ it("answers every call once, right after its message, and keeps what was said la
     }
 });
 
-it("leaves the conversation as it was when the disk refuses any message of it, and answers when asked again", () => {
-  const order = ["a failed reply", "the contract's stamp", "a prompt nobody answered"];
+/** Every way the answers and what they write again reach the disk. */
+const WRITES = [
+  "appendMessage",
+  "appendCustomEntry",
+  "appendThinkingLevelChange",
+  "appendModelChange",
+] as const;
+
+it("leaves the open conversation as it was when the disk refuses any write of it, and answers when asked again", () => {
+  const order = [
+    "a failed reply",
+    "the contract's stamp",
+    "a thinking level",
+    "a model",
+    "a prompt nobody answered",
+  ];
   for (const calls of MIXES) {
-    const writes = calls.filter(({ saved }) => !saved).length + 2;
-    for (let refused = 0; refused < writes; refused += 1) {
+    const missing = calls.filter(({ saved }) => !saved).length;
+    for (let refused = 0; refused < missing + order.length; refused += 1) {
       const { manager } = conversation(calls, order);
       const path = manager.getBranch();
-      const append = manager.appendMessage.bind(manager);
       let write = 0;
-      const disk = vi.spyOn(manager, "appendMessage").mockImplementation((...args) => {
-        if (write++ === refused) throw new Error("ENOSPC: no space left on device, write");
-        return append(...args);
+      const disk = WRITES.map((method) => {
+        const append = manager[method].bind(manager) as (...args: unknown[]) => string;
+        return vi.spyOn(manager, method).mockImplementation((...args: unknown[]) => {
+          if (write++ === refused) throw new Error("ENOSPC: no space left on device, write");
+          return append(...args);
+        });
       });
-      expect(() => answerUnansweredCalls(manager, AT)).toThrow("ENOSPC");
-      disk.mockRestore();
-      expect(manager.getBranch()).toEqual(path);
-      expect(answerUnansweredCalls(manager, AT)).toBe(writes - 2);
-      expect(said(manager).messages).toHaveLength(2 + calls.length + 2);
+      const name = `${JSON.stringify(calls)}, write ${refused}`;
+      expect(() => answerUnansweredCalls(manager, AT), name).toThrow("ENOSPC");
+      for (const writing of disk) writing.mockRestore();
+      expect(manager.getBranch(), name).toEqual(path);
+      expect(answerUnansweredCalls(manager, AT), name).toBe(missing);
+      expect(said(manager).messages, name).toHaveLength(2 + calls.length + 2);
     }
   }
 });

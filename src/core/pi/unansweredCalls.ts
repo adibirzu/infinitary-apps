@@ -49,8 +49,9 @@ function refusedTurn(entry: SessionEntry): boolean {
  * and those messages are written again after it; the old branch stays in
  * the file. Any other later history means a provider already accepted the
  * record with its own stand-in, so that call is left as it is. A save the
- * disk refuses throws and leaves the path as it was, so asking again answers
- * the call. Returns how many calls it answered.
+ * disk refuses throws and leaves the open conversation's path as it was, so
+ * asking again answers the call; what the file took before the refusal stays
+ * in it, on a branch of its own. Returns how many calls it answered.
  */
 export function answerUnansweredCalls(manager: SessionManager, now = Date.now()): number {
   const path = manager.getBranch();

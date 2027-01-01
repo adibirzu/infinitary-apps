@@ -53,7 +53,7 @@ import {
 import { inputTokens, LOCAL_CONTEXT_RESERVE, localInputFits } from "./ollamaStream";
 import { piCardWriter, replyEffort, type WireEffort } from "./piCardWriter";
 import { piSessionEvents } from "./piEvents";
-import { cutPiConversation, piCutUnanswered, showBranch, undoPiCut } from "./piLateTurnCut";
+import { cutPiConversation, piCutUnanswered, undoPiCut } from "./piLateTurnCut";
 import { type PromptParts, refuseUnreadablePictures, toImageContents } from "./promptImages";
 import { requestClock, sentRequests } from "./requestClock";
 import type { ServedPrefix } from "./servedPrefix";
@@ -500,7 +500,7 @@ export class PiRollingSession implements ModelSession {
    */
   private answerLostCalls(): boolean {
     if (answerUnansweredCalls(this.session.sessionManager) === 0) return false;
-    showBranch(this.session);
+    this.session.refreshContext();
     // A digest of the messages before the answers says nothing of the ones after.
     this.servedPrefix.release();
     return true;
@@ -509,12 +509,17 @@ export class PiRollingSession implements ModelSession {
   /**
    * Pi goes on in the same prompt after a failed reply when a steer waits, so
    * the answers go in ahead of that reply, which Pi saves after its listeners.
-   * A disk that refuses them too leaves them to the next prompt.
+   * A disk that refuses them too ends the prompt with its error, as a refused
+   * reply does: no request goes out with the call unanswered, a waiting steer
+   * stays the owner's, and the next prompt answers the call.
    */
   private answerBefore(reply: AssistantMessage): void {
     try {
       if (this.answerLostCalls()) this.session.agent.state.messages.push(reply);
-    } catch {}
+    } catch (error) {
+      this.session.refreshContext();
+      throw error;
+    }
   }
 
   private lastReply(): AssistantMessage | undefined {
