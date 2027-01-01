@@ -553,7 +553,8 @@ So a running turn waits for its message to be saved, and the app does not:
   An input reads as read (`input_read`) once it is saved.
 - **A failed save fails its turn.**
   The thread takes a half-written save back out of the file, and Pi takes the entry back out of the open conversation, so later entries never follow one the file lacks.
-  A tool's result lost this way leaves its call unanswered, so before the conversation's next request the call gets the answer a reopened record gives it: its outcome is unknown, and it may have taken effect (`PiRollingSession.answerLostCalls`).
+  A tool's result lost this way leaves its call unanswered.
+  Before the conversation's next request the call gets the answer a reopened record gives it, that its outcome is unknown (`PiRollingSession.answerLostCalls`).
   Antigravity's program goes on by itself, so its record keeps the entries a save could not write, in memory, and saves them ahead of the next ones.
 - **Whoever needs the whole file waits for it**:
   `recordPath({ refresh: true })`, the end of an Antigravity turn, a session's close, which a purge waits for before it removes the file, a session reopened from its file, and a quit.
