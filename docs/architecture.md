@@ -553,11 +553,12 @@ So a running turn waits for its message to be saved, and the app does not:
   An input reads as read (`input_read`) once it is saved.
 - **A failed save fails its turn.**
   The thread takes a half-written save back out of the file, and Pi takes the entry back out of the open conversation, so later entries never follow one the file lacks.
+  A tool's result lost this way leaves its call unanswered, so before the conversation's next request the call gets the answer a reopened record gives it: its outcome is unknown, and it may have taken effect (`PiRollingSession.answerLostCalls`).
   Antigravity's program goes on by itself, so its record keeps the entries a save could not write, in memory, and saves them ahead of the next ones.
 - **Whoever needs the whole file waits for it**:
   `recordPath({ refresh: true })`, the end of an Antigravity turn, a session's close, which a purge waits for before it removes the file, a session reopened from its file, and a quit.
 
-Pi's rarer entries, such as a summary, a model change or the contract stamp, are still appended on the main thread, each after the message being saved.
+Pi's rarer entries, such as a summary, a model change, the contract stamp or the answer to a call whose result was lost, are still appended on the main thread, each after the message being saved.
 Were the thread to answer nothing for a minute while one of them waits, it is taken for lost, its saves fail and the next save starts another.
 `src/core/pi/sessionSaves.integration.test.ts` and `tests/e2e/session-save-held.spec.ts` hold a save on a named pipe, which waits as a busy disk does.
 

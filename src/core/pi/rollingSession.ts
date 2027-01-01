@@ -53,7 +53,7 @@ import {
 import { inputTokens, LOCAL_CONTEXT_RESERVE, localInputFits } from "./ollamaStream";
 import { piCardWriter, replyEffort, type WireEffort } from "./piCardWriter";
 import { piSessionEvents } from "./piEvents";
-import { cutPiConversation, piCutUnanswered, undoPiCut } from "./piLateTurnCut";
+import { cutPiConversation, piCutUnanswered, showBranch, undoPiCut } from "./piLateTurnCut";
 import { type PromptParts, refuseUnreadablePictures, toImageContents } from "./promptImages";
 import { requestClock, sentRequests } from "./requestClock";
 import type { ServedPrefix } from "./servedPrefix";
@@ -69,6 +69,7 @@ import {
 import { SummaryRefusals } from "./summaryRefusals";
 import { summaryCrowded } from "./summaryRoom";
 import { typedWordsBlocks } from "./typedWordsBlocks";
+import { answerUnansweredCalls } from "./unansweredCalls";
 
 /** A rolling session's custom entry recording the contract that served it. */
 export const FIRSTMATE_CONTRACT_ENTRY = "fm-contract";
@@ -438,6 +439,7 @@ export class PiRollingSession implements ModelSession {
   }
 
   private async send(text: string, parts: PromptParts): Promise<void> {
+    if (!this.session.isStreaming) this.answerLostCalls();
     const { reserve, roomless } = budgetCustomCompaction(
       this.session,
       compactionNow(this.options.compaction),
@@ -492,6 +494,29 @@ export class PiRollingSession implements ModelSession {
     await this.session.prompt(text, parts ? { source: "rpc", images: parts } : { source: "rpc" });
   }
 
+  /**
+   * Answers the calls whose results the disk refused (`answerUnansweredCalls`):
+   * the save that failed ended their turn with nothing said for them.
+   */
+  private answerLostCalls(): boolean {
+    if (answerUnansweredCalls(this.session.sessionManager) === 0) return false;
+    showBranch(this.session);
+    // A digest of the messages before the answers says nothing of the ones after.
+    this.servedPrefix.release();
+    return true;
+  }
+
+  /**
+   * Pi goes on in the same prompt after a failed reply when a steer waits, so
+   * the answers go in ahead of that reply, which Pi saves after its listeners.
+   * A disk that refuses them too leaves them to the next prompt.
+   */
+  private answerBefore(reply: AssistantMessage): void {
+    try {
+      if (this.answerLostCalls()) this.session.agent.state.messages.push(reply);
+    } catch {}
+  }
+
   private lastReply(): AssistantMessage | undefined {
     return this.lastAssistant;
   }
@@ -521,6 +546,8 @@ export class PiRollingSession implements ModelSession {
   async cutForLateTurn(): Promise<boolean> {
     const open = () => !this.disposed && !this.promptOpen && !this.session.isStreaming;
     if (this.cut || !open()) return false;
+    // Pi's edits would otherwise stand between a lost call and its answer.
+    this.answerLostCalls();
     const cutting = cutPiConversation(this.session, open);
     // `dispose` waits for it, so nothing is written once the file is another session's.
     const finished = cutting.then(
@@ -1012,6 +1039,8 @@ export class PiRollingSession implements ModelSession {
       this.noteServed(event);
       const message = (event as { message?: AssistantMessage }).message;
       if (message?.role === "assistant") {
+        if (message.stopReason === "error" || message.stopReason === "aborted")
+          this.answerBefore(message);
         this.lastAssistant = message;
         this.noteOrdinary(message);
         if (this.cut && message.stopReason !== "error" && message.stopReason !== "aborted") {

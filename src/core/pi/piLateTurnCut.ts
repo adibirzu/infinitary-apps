@@ -134,7 +134,8 @@ export function undoPiCut(session: AgentSession, resent?: object): void {
   showBranch(session);
 }
 
-function showBranch(session: AgentSession): void {
+/** The open conversation goes on with what its file's branch says now. */
+export function showBranch(session: AgentSession): void {
   session.agent.state.messages = session.sessionManager.buildSessionProjection().messages;
 }
 

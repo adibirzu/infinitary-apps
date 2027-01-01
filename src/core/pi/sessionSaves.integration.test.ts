@@ -21,8 +21,10 @@ import type { ModelSession, SessionEvent, SessionResume } from "../session/sessi
 import { boundTool } from "../session/tools";
 import { SAVED_PICTURE } from "../storage/savedPictures";
 import { sessionSaveThread } from "../storage/sessionSaveThread";
+import { fixture, input, vault } from "./customApiAccountsFixture";
 import { catalogRefreshesSettled, createModelRuntime } from "./modelRuntime";
 import { createPiSessionFactory } from "./session";
+import { UNANSWERED_CALL_TEXT } from "./unansweredCalls";
 
 /**
  * #3070: while other programs write heavily to the same disk, one append to a
@@ -38,6 +40,7 @@ const opened: ModelSession[] = [];
 let api: StubApi | undefined;
 let putBack: (() => Promise<void>) | undefined;
 afterEach(async () => {
+  vi.restoreAllMocks();
   await putBack?.();
   putBack = undefined;
   for (const session of opened.splice(0)) {
@@ -60,7 +63,7 @@ const works: Reply = (request, res) => {
   finishAnthropicStream(res, "tool_use", 7);
 };
 
-async function world() {
+async function world(work = () => {}) {
   const stub = await startStubApi();
   api = stub;
   stub.answer(works);
@@ -89,6 +92,7 @@ async function world() {
             parameters: Type.Object({}),
             run: () => {
               calls += 1;
+              work();
               return { text: "INF-204 is merged and its crewmate is idle." };
             },
           }),
@@ -334,4 +338,114 @@ it("leaves a picture to the file once it is saved there, and keeps one the disk 
   await manager.whenSaved();
   expect(SAVED_PICTURE in saved.picture).toBe(true);
   expect(saved.picture.data === data, "the picture reads from its file").toBe(true);
+});
+
+/** A conversation whose one tool runs `work`, on Pi's own Anthropic provider. */
+async function onPisOwnProvider(work: () => void) {
+  const { stub, session, events, toolCalls } = await world(work);
+  return { session, events, toolCalls, bodies: () => stub.requests.map(({ body }) => body) };
+}
+
+/** The same on a custom API connection, which refuses a conversation with an unanswered call. */
+async function onCustomConnection(work: () => void) {
+  const server = await fixture();
+  server.tools();
+  const { vault: accounts, paths } = vault();
+  const draft = accounts.customPrepare(input(server.baseUrl));
+  await accounts.customCheck(draft.draftId ?? "", "operator-model");
+  const account = await accounts.customSave(draft.draftId ?? "", false);
+  let calls = 0;
+  const session = await createPiSessionFactory({ agentDir: join(paths.userData, "pi") }).open(
+    seatSpec({
+      cwd: paths.userData,
+      sessionsDir: join(paths.userData, "sessions"),
+      binding: {
+        backend: "pi",
+        accountId: account.id,
+        runtime: await accounts.runtimeFor(account.id),
+      },
+      model: { provider: account.providerId, id: "operator-model" },
+      tools: [
+        boundTool({
+          name: "session_echo",
+          label: "Echo",
+          description: "Says the text again.",
+          parameters: Type.Object({ text: Type.String() }),
+          run: ({ text }) => {
+            calls += 1;
+            work();
+            return { text };
+          },
+        }),
+      ],
+      requestTimeoutMs: 0,
+      turnTimeoutMs: 0,
+    }),
+  );
+  opened.push(session);
+  const events: SessionEvent[] = [];
+  session.subscribe((event) => events.push(event));
+  const bodies = () => server.requests.map(({ body }) => body);
+  return { session, events, toolCalls: () => calls, bodies };
+}
+
+describe.each([
+  ["one of Pi's own providers", onPisOwnProvider],
+  ["a custom API connection", onCustomConnection],
+])("a tool call whose result the disk refused, on %s", (_, open) => {
+  const failures = (events: SessionEvent[]) =>
+    events.flatMap((event) => (event.type === "turn_failed" ? [event.error] : []));
+  /** The first request that carries `words`. */
+  const asking = (bodies: unknown[], words: string) =>
+    bodies.map((body) => JSON.stringify(body)).find((body) => body.includes(words)) ?? "";
+
+  it("is answered before the next prompt's request, as one whose outcome is unknown", async () => {
+    let accept: (() => void) | undefined;
+    const { session, events, toolCalls, bodies } = await open(() => {
+      accept ??= refuseSaves(String(session.recordPath()));
+    });
+    await expect(session.prompt("Synthetic tool work")).rejects.toMatchObject({ code: "EISDIR" });
+    accept?.();
+    expect(toolCalls()).toBe(1);
+
+    await session.prompt("And now?");
+    expect(failures(events)).toEqual([]);
+    const sent = asking(bodies(), "And now?");
+    expect(sent.split(UNANSWERED_CALL_TEXT)).toHaveLength(2);
+    expect(sent).not.toContain("No result provided");
+    const text = readFileSync(String(session.recordPath()), "utf8");
+    expect(rolesOf(text).slice(0, 5)).toEqual([
+      "system",
+      "user",
+      "assistant",
+      "toolResult",
+      "user",
+    ]);
+    expectOneChain(text);
+  });
+
+  it("is answered before a steer's request that goes on in the same turn", async () => {
+    // A disk nearly full refuses a long result and still takes the short messages after it.
+    const append = SessionManager.prototype.appendMessage;
+    let refused = 0;
+    vi.spyOn(SessionManager.prototype, "appendMessage").mockImplementation(function (
+      this: SessionManager,
+      ...args
+    ) {
+      if (args[0].role === "toolResult" && refused++ === 0)
+        throw Object.assign(new Error("ENOSPC: no space left on device, write"), {
+          code: "ENOSPC",
+        });
+      return append.apply(this, args);
+    });
+    const { session, events, toolCalls, bodies } = await open(() => {
+      if (toolCalls() === 1) void session.steer("And this?");
+    });
+    await session.prompt("Synthetic tool work");
+    expect(failures(events)).toEqual(["ENOSPC: no space left on device, write"]);
+    const sent = asking(bodies(), "And this?");
+    expect(sent.split(UNANSWERED_CALL_TEXT)).toHaveLength(2);
+    expect(sent).not.toContain("No result provided");
+    expectOneChain(readFileSync(String(session.recordPath()), "utf8"));
+  });
 });
