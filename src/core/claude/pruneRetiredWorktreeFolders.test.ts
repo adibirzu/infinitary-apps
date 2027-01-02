@@ -631,6 +631,7 @@ describe("pruneRetiredWorktreeFolders", () => {
 
     const factory: SessionFactory = {
       backend: "claude",
+      controlProfile: fakeSession.controlProfile,
       open: async () => fakeSession,
     };
 
