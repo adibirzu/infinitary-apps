@@ -619,7 +619,7 @@ describe("pruneRetiredWorktreeFolders", () => {
 
     const baseSession = fakeSession({
       sessionId,
-      resume: { backend: "claude", token: sessionId },
+      resume: { backend: "claude", sessionId },
     });
     const controlledSession: ModelSession = {
       ...baseSession,
