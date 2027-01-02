@@ -703,7 +703,7 @@ export const deviceViewSchema = z.strictObject({
   /**
    * Configured absolute folder where this work computer stores `repos/`,
    * `worktrees/`, `worktree-pool/`, `worktree-seeds/`, and `worktree-trash/`
-   * (docs/helper.md, "Project storage folder"). Absent means default `userData/work/`.
+   * (docs/helper/project-storage-folder.md). Absent means default `userData/work/`.
    */
   storageRoot: workStorageRootSchema.optional(),
   /**

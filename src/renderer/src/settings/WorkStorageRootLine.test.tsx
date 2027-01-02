@@ -17,6 +17,7 @@ describe("WorkStorageRootLine", () => {
     expect(html).toContain(m.settingsDevicesStorageRootChange());
     expect(html).toContain(m.settingsDevicesStorageRootChangeNamed({ device: "Mac mini" }));
     expect(html).toContain('data-device-storage-root="mini-1"');
+    expect(html).toContain("fm-devices-work-hours");
   });
 
   it("renders configured external folder path in monospace", () => {

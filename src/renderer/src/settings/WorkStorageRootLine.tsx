@@ -6,9 +6,9 @@ import { pendingWhile } from "./PressedButton";
 
 /**
  * A work computer's project storage folder on its Devices row
- * (docs/helper.md, "Project storage folder"; upstream #2272): shows either
+ * (docs/helper/project-storage-folder.md; upstream #2272): shows either
  * the default folder or the configured path, with Change folder opening an
- * inline keyboard-accessible editor in place.
+ * inline keyboard-accessible editor in place, reusing the WorkHoursLine layout.
  */
 export function WorkStorageRootLine({
   computerId,
@@ -49,7 +49,7 @@ export function WorkStorageRootLine({
 
   return (
     <div
-      className="fm-devices-row-acts fm-devices-storage-root"
+      className="fm-devices-row-acts fm-devices-work-hours fm-devices-storage-root"
       data-device-storage-root={computerId}
     >
       <span className="fm-devices-summary" data-device-storage-root-line="">
@@ -118,7 +118,7 @@ function WorkStorageRootEditor({
 
   return (
     <form
-      className="fm-devices-work-hours-editor fm-devices-storage-root-editor"
+      className="fm-devices-aside fm-devices-work-hours-editor fm-devices-storage-root-editor"
       data-device-storage-root-editor={computerId}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || saving !== null) return;
@@ -141,8 +141,8 @@ function WorkStorageRootEditor({
         send(normalizeStorageRoot(trimmed));
       }}
     >
-      <div className="fm-devices-summary">{m.settingsDevicesStorageRootAsk({ device })}</div>
-      <div className="fm-devices-detail">{m.settingsDevicesStorageRootSay()}</div>
+      <div className="fm-devices-question">{m.settingsDevicesStorageRootAsk({ device })}</div>
+      <div className="fm-devices-aside-say">{m.settingsDevicesStorageRootSay()}</div>
       <Input
         ref={inputRef}
         type="text"
@@ -156,12 +156,7 @@ function WorkStorageRootEditor({
           setValue(event.target.value);
         }}
       />
-      {refusal && (
-        <div className="fm-devices-summary" role="alert" data-device-storage-root-refusal="">
-          {refusal}
-        </div>
-      )}
-      <div className="fm-devices-row-acts">
+      <div className="fm-devices-aside-actions">
         <Button
           type="submit"
           variant="primary"
@@ -187,7 +182,7 @@ function WorkStorageRootEditor({
         )}
         <Button
           type="button"
-          variant="secondary"
+          variant="ghost"
           size="sm"
           data-device-storage-root-cancel=""
           disabled={saving !== null}
@@ -196,6 +191,16 @@ function WorkStorageRootEditor({
           {m.settingsDevicesCancel()}
         </Button>
       </div>
+      {refusal && (
+        <div
+          className="fm-devices-aside-say"
+          data-tone="warn"
+          role="alert"
+          data-device-storage-root-refusal=""
+        >
+          {refusal}
+        </div>
+      )}
     </form>
   );
 }

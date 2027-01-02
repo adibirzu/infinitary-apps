@@ -1,7 +1,11 @@
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { worktreesDirOf } from "@shared/work";
-import { normalizeStorageRoot, workStorageRootSchema } from "@shared/workStorageRoot";
+import {
+  isAbsoluteStorageRoot,
+  normalizeStorageRoot,
+  workStorageRootSchema,
+} from "@shared/workStorageRoot";
 import { z } from "zod";
 
 /**
@@ -17,11 +21,16 @@ import { z } from "zod";
  * Fail-closed mount guard:
  * - Config (`storage-root.json`) is ALWAYS stored in local `dataDir` (`userData/work/`)
  *   so an unmounted volume never hides the fact that a custom root is configured.
+ * - A corrupt or unreadable `storage-root.json` fails closed (refuses task starts
+ *   and skips `git worktree prune`) until a valid reload or an explicit `set()`.
+ * - Any `..` traversal segment is rejected.
  * - Whenever a configured root is absent — or on POSIX volume mounts (`/Volumes/<name>`,
  *   `/mnt/<name>`, `/media/<user>/<name>`, `/run/media/<user>/<name>`) the mount point
- *   is missing or shares `st_dev` with its parent directory (a stale local folder on
- *   the boot disk) — `checkMount()` returns `{ mounted: false }` and `assertMounted()`
- *   throws `WorkStorageUnmountedError`.
+ *   is missing, shares `st_dev` with its parent directory (a stale local folder on
+ *   the boot disk), or the resolved folder / nearest existing parent before create
+ *   does not share `st_dev` with the named volume (e.g. a symlink escaping to another
+ *   disk) — `checkMount()` returns `{ mounted: false }` and `assertMounted()` throws
+ *   `WorkStorageUnmountedError`.
  * - New task starts refuse fail-closed, and `git worktree prune` / cleanup are skipped
  *   so unmounted external drives never lose git worktree links.
  */
@@ -58,7 +67,7 @@ export type MountProbe = {
   mkdir?: (path: string, options: { recursive: boolean; mode?: number }) => Promise<unknown>;
 };
 
-/** Thrown when a work computer's configured project storage volume/folder is absent. */
+/** Thrown when a work computer's configured project storage volume/folder is absent or unreadable. */
 export class WorkStorageUnmountedError extends Error {
   readonly code = "WORK_STORAGE_UNMOUNTED" as const;
 
@@ -154,22 +163,48 @@ const DEFAULT_PROBE: MountProbe = {
 };
 
 /**
+ * Walks up from `target` to its nearest existing ancestor (stopping at `stopAt`
+ * or filesystem root) and returns its stat, or null if none can be stated.
+ */
+async function nearestExistingStat(
+  target: string,
+  stopAt: string,
+  probe: MountProbe,
+): Promise<{ path: string; stat: { isDirectory(): boolean; dev: number } } | null> {
+  let cursor = target;
+  for (;;) {
+    try {
+      const info = await probe.stat(cursor);
+      return { path: cursor, stat: info };
+    } catch {
+      if (cursor === stopAt || dirname(cursor) === cursor) return null;
+      cursor = dirname(cursor);
+    }
+  }
+}
+
+/**
  * Checks whether a configured project storage root is mounted and accessible.
  *
  * Fail-closed rules:
  * 1. `configuredRoot === null` (default `userData/work/`): always mounted.
- * 2. Under a known external volume prefix (`/Volumes/<vol>`, `/mnt/<vol>`,
+ * 2. Any relative path or `..` traversal segment fails closed.
+ * 3. Under a known external volume prefix (`/Volumes/<vol>`, `/mnt/<vol>`,
  *    `/media/<user>/<vol>`, `/run/media/<user>/<vol>`):
  *    - The volume mount point MUST exist, be a directory, AND have a different
  *      `st_dev` than its parent directory (so an empty stale local folder left
  *      under `/Volumes` on the boot disk is refused).
- *    - If `createSubdirIfVolumeMounted` is true and the volume itself IS mounted
- *      while a nested subfolder inside it does not yet exist, the subfolder is
- *      created on that mounted volume.
- * 3. For any configured root (external volume or custom mount point):
+ *    - Before creating a missing subfolder inside the volume, its nearest
+ *      existing ancestor MUST be a directory on the same `st_dev` as the volume
+ *      (so a symlink inside the volume pointing onto the boot disk cannot be
+ *      traversed to create folders on the boot disk).
+ *    - The resolved `configuredRoot` itself MUST also share `st_dev` with the
+ *      named volume (so a symlink at `configuredRoot` pointing onto another disk
+ *      fails closed).
+ * 4. For any configured root (external volume or custom mount point):
  *    - `configuredRoot` itself MUST exist and be a directory (symlinks followed
  *      via `stat`, so a dangling symlink fails closed).
- *    - A missing custom root is NEVER auto-created on the boot disk.
+ *    - A missing custom root outside a verified volume is NEVER auto-created.
  */
 export async function checkWorkStorageMount(
   dataDir: string,
@@ -184,12 +219,13 @@ export async function checkWorkStorageMount(
   }
   const probe = options.probe ?? DEFAULT_PROBE;
   const root = normalizeStorageRoot(configuredRoot);
-  if (!isAbsolute(root)) {
+  if (!isAbsolute(root) || !isAbsoluteStorageRoot(root)) {
     // i18n-exempt: internal mount diagnostic reason
-    return { mounted: false, root, reason: "storage root is not an absolute path" };
+    return { mounted: false, root, reason: "storage root is not a valid absolute path" };
   }
 
   const mountPoint = volumeMountPointOf(root);
+  let volumeDev: number | null = null;
   if (mountPoint) {
     let mountStat: { isDirectory(): boolean; dev: number };
     let parentStat: { isDirectory(): boolean; dev: number };
@@ -221,10 +257,19 @@ export async function checkWorkStorageMount(
         reason: `volume "${mountPoint}" is not mounted (same device as "${dirname(mountPoint)}")`,
       };
     }
+    volumeDev = mountStat.dev;
+
     if (options.createSubdirIfVolumeMounted && root !== mountPoint) {
-      try {
-        await probe.stat(root);
-      } catch {
+      const nearest = await nearestExistingStat(root, mountPoint, probe);
+      if (!nearest?.stat.isDirectory() || nearest.stat.dev !== volumeDev) {
+        // i18n-exempt: internal mount diagnostic reason
+        return {
+          mounted: false,
+          root,
+          reason: `folder "${root}" leaves volume "${mountPoint}"`,
+        };
+      }
+      if (nearest.path !== root) {
         try {
           await (probe.mkdir ?? mkdir)(root, { recursive: true, mode: 0o700 });
         } catch {
@@ -250,6 +295,14 @@ export async function checkWorkStorageMount(
     // i18n-exempt: internal mount diagnostic reason
     return { mounted: false, root, reason: `"${root}" is not a directory` };
   }
+  if (volumeDev !== null && rootStat.dev !== volumeDev) {
+    // i18n-exempt: internal mount diagnostic reason
+    return {
+      mounted: false,
+      root,
+      reason: `folder "${root}" resolves to a different device than volume "${mountPoint}"`,
+    };
+  }
   return { mounted: true, root };
 }
 
@@ -260,8 +313,10 @@ export async function checkWorkStorageMount(
  */
 export class WorkStorageRoot {
   private configured: string | null;
+  private configError: string | null = null;
   private mountedCache: boolean;
   private readonly knownWorktreesDirs = new Set<string>();
+  private readonly listeners = new Set<(layout: WorkStorageLayout) => void>();
   private readonly probe: MountProbe;
   private readonly initialLoad: Promise<void>;
 
@@ -285,24 +340,45 @@ export class WorkStorageRoot {
       this.initialLoad = this.configured === null ? Promise.resolve() : this.refreshMount();
     } else {
       this.configured = null;
-      this.mountedCache = true;
+      // Fail closed until initial load confirms whether storage-root.json is absent/valid.
+      this.mountedCache = false;
       this.initialLoad = this.reload();
     }
+  }
+
+  /** Subscribes to layout changes from `reload()` or `set()`. */
+  subscribe(listener: (layout: WorkStorageLayout) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private notify(): void {
+    const current = this.layout();
+    for (const listener of this.listeners) listener(current);
   }
 
   /** Loads `storage-root.json` from local `dataDir` and refreshes the mount cache. */
   async reload(): Promise<void> {
     try {
+      const prev = this.configured;
       this.configured = await readWorkStorageRoot(this.dataDir);
+      this.configError = null;
       this.knownWorktreesDirs.add(resolve(this.layout().worktreesDir));
       await this.refreshMount();
-    } catch {
-      // Fail closed if storage-root.json cannot be parsed.
+      if (this.configured !== prev) this.notify();
+    } catch (caught) {
+      // Fail closed if storage-root.json cannot be read or parsed; never fall back to boot disk.
+      this.configError =
+        caught instanceof Error ? caught.message : "storage-root.json could not be read";
       this.mountedCache = false;
     }
   }
 
   private async refreshMount(): Promise<void> {
+    if (this.configError !== null) {
+      this.mountedCache = false;
+      return;
+    }
     const check = await checkWorkStorageMount(this.dataDir, this.configured, {
       probe: this.probe,
     });
@@ -329,9 +405,10 @@ export class WorkStorageRoot {
     return [...this.knownWorktreesDirs];
   }
 
-  /** Last observed mount state for synchronous callers (fail-closed `false` for unverified custom roots). */
+  /** Last observed mount state for synchronous callers (fail-closed `false` when corrupt or unverified). */
   isMountedSync(): boolean {
-    return this.configured === null ? true : this.mountedCache;
+    if (this.configError !== null) return false;
+    return this.mountedCache;
   }
 
   /** Checks mount state fail-closed asynchronously. */
@@ -339,6 +416,14 @@ export class WorkStorageRoot {
     options: { createSubdirIfVolumeMounted?: boolean } = {},
   ): Promise<MountCheckResult> {
     await this.initialLoad;
+    if (this.configError !== null) {
+      this.mountedCache = false;
+      return {
+        mounted: false,
+        root: join(this.dataDir, STORAGE_ROOT_FILE),
+        reason: this.configError,
+      };
+    }
     const result = await checkWorkStorageMount(this.dataDir, this.configured, {
       probe: this.probe,
       ...options,
@@ -347,12 +432,12 @@ export class WorkStorageRoot {
     return result;
   }
 
-  /** True only when default root is active or configured external root is mounted and accessible. */
+  /** True only when default root is active (with valid config) or configured external root is mounted. */
   async isMounted(): Promise<boolean> {
     return (await this.checkMount()).mounted;
   }
 
-  /** Throws `WorkStorageUnmountedError` if a configured root is absent or unmounted. */
+  /** Throws `WorkStorageUnmountedError` if config is corrupt or a configured root is absent/unmounted. */
   async assertMounted(
     options: { createSubdirIfVolumeMounted?: boolean } = {},
   ): Promise<WorkStorageLayout> {
@@ -365,12 +450,13 @@ export class WorkStorageRoot {
 
   /**
    * Switches the configured storage root and persists `storage-root.json` in
-   * local `dataDir`. Returns the new layout and current mount check.
+   * local `dataDir`. Clears any prior corrupt-config hold on success.
    */
   async set(root: string | null): Promise<{ layout: WorkStorageLayout; mount: MountCheckResult }> {
     await this.initialLoad;
     const next = await writeWorkStorageRoot(this.dataDir, root);
     this.configured = next;
+    this.configError = null;
     const layout = this.layout();
     this.knownWorktreesDirs.add(resolve(layout.worktreesDir));
     const mount = await checkWorkStorageMount(this.dataDir, this.configured, {
@@ -378,6 +464,7 @@ export class WorkStorageRoot {
       createSubdirIfVolumeMounted: true,
     });
     this.mountedCache = mount.mounted;
+    this.notify();
     return { layout, mount };
   }
 }

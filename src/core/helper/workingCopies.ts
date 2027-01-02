@@ -21,7 +21,6 @@ import {
   type WorkingCopyBase,
   type WorkOrderRequest,
   type WorkOrderResponse,
-  worktreesDirOf,
 } from "@shared/work";
 import type { BundledRef, OwnEarlierAt, ReadableRef } from "@shared/workCopies";
 import type { LANDING_REFUSED_THERE } from "@shared/workCopyOrders";
@@ -241,6 +240,7 @@ export class WorkingCopies {
   private readonly freeBytes: (dir: string) => number;
   private readonly workspaceOptions: Pick<WorkingCopiesOptions, "pnpm" | "pool">;
   private readonly stopPruneGuard: () => void;
+  private readonly stopStorageWatch: () => void;
   /** One clone of a project at a time. */
   private readonly cloning = new Map<string, Promise<{ dir: string; cloned: boolean }>>();
   /** One change to a task's working copy at a time, in order. */
@@ -294,6 +294,10 @@ export class WorkingCopies {
     };
     this.workspace = this.buildWorkspace();
     this.registerAwayCopies();
+    this.stopStorageWatch = this.storage.subscribe(() => {
+      this.workspace = this.buildWorkspace();
+      this.registerAwayCopies();
+    });
     this.stopPruneGuard = guardPruneWhileUnmounted(resolve(dataDir), () =>
       this.storage.isMounted(),
     );
@@ -361,8 +365,9 @@ export class WorkingCopies {
     };
   }
 
-  /** Releases this instance's prune mount guard (tests and clean shutdown). */
+  /** Releases this instance's prune mount guard and storage subscription (tests and clean shutdown). */
   dispose(): void {
+    this.stopStorageWatch();
     this.stopPruneGuard();
   }
 

@@ -7,10 +7,10 @@ import {
 } from "./pairingRecords";
 
 /**
- * Each work computer's configured project storage folder (docs/helper.md,
- * "Project storage folder"; docs/devices.md), kept in `storage-roots.json`
- * beside `devices.json`. `DevicePairing` owns this and remains the single
- * writer of the devices folder.
+ * Each work computer's configured project storage folder
+ * (docs/helper/project-storage-folder.md; docs/devices.md), kept in
+ * `storage-roots.json` beside `devices.json`. `DevicePairing` owns this and
+ * remains the single writer of the devices folder.
  */
 
 const EMPTY: StorageRootsFile = { version: 1, devices: {} };

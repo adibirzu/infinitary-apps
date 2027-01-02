@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isAbsoluteStorageRoot, workStorageRootSchema } from "@shared/workStorageRoot";
 import { afterEach, describe, expect, it } from "vitest";
 import { isPruneBlocked } from "../workspace/awayCopies";
 import { git } from "../workspace/git";
@@ -215,7 +216,64 @@ describe("workStorageRoot bounded checks", () => {
         },
         expectedMounted: false,
       },
+      {
+        name: "dot-dot traversal escaping /Volumes/<vol> fails closed",
+        root: "/Volumes/ExternalNVME/../Users/x",
+        probe: {
+          stat: async (p) => {
+            if (p === "/Volumes") return { isDirectory: () => true, dev: 1 };
+            if (p === "/Volumes/ExternalNVME") return { isDirectory: () => true, dev: 2 };
+            return { isDirectory: () => true, dev: 1 };
+          },
+        },
+        expectedMounted: false,
+      },
+      {
+        name: "symlink inside /Volumes/<vol> resolving onto boot disk (different dev) fails closed",
+        root: "/Volumes/ExternalNVME/link-to-boot",
+        probe: {
+          stat: async (p) => {
+            if (p === "/Volumes") return { isDirectory: () => true, dev: 1 };
+            if (p === "/Volumes/ExternalNVME") return { isDirectory: () => true, dev: 2 };
+            if (p === "/Volumes/ExternalNVME/link-to-boot") {
+              return { isDirectory: () => true, dev: 1 };
+            }
+            throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+          },
+        },
+        expectedMounted: false,
+      },
     ];
+
+    // Schema and helper reject any `..` segment before reaching the filesystem
+    expect(isAbsoluteStorageRoot("/Volumes/ExternalNVME/../Users/x")).toBe(false);
+    expect(isAbsoluteStorageRoot("/Volumes/ExternalNVME/..")).toBe(false);
+    expect(workStorageRootSchema.safeParse("/Volumes/ExternalNVME/../Users/x").success).toBe(false);
+
+    // Subfolder creation under a symlink leaving the volume MUST NOT call mkdir
+    let mkdirCalled = false;
+    const escapeCreate = await checkWorkStorageMount(
+      dataDir,
+      "/Volumes/ExternalNVME/link-to-boot/sub",
+      {
+        createSubdirIfVolumeMounted: true,
+        probe: {
+          stat: async (p) => {
+            if (p === "/Volumes") return { isDirectory: () => true, dev: 1 };
+            if (p === "/Volumes/ExternalNVME") return { isDirectory: () => true, dev: 2 };
+            if (p === "/Volumes/ExternalNVME/link-to-boot") {
+              return { isDirectory: () => true, dev: 1 };
+            }
+            throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+          },
+          mkdir: async () => {
+            mkdirCalled = true;
+          },
+        },
+      },
+    );
+    expect(escapeCreate.mounted).toBe(false);
+    expect(mkdirCalled).toBe(false);
 
     for (const c of states) {
       const result = await checkWorkStorageMount(dataDir, c.root, { probe: c.probe });
@@ -244,8 +302,8 @@ describe("workStorageRoot bounded checks", () => {
     try {
       const prepared = await copies.prepare("task-keep1", { origin });
       const repoName = readdirSync(join(externalRoot, "repos"))[0];
-      expect(repoName).toBeDefined();
-      const bareRepo = join(externalRoot, "repos", repoName!);
+      if (!repoName) throw new Error("expected bare repo under externalRoot/repos");
+      const bareRepo = join(externalRoot, "repos", repoName);
 
       const localBare = join(sandbox, "local-bare.git");
       execFileSync("git", ["clone", "--bare", origin, localBare], { stdio: "pipe" });
@@ -350,6 +408,60 @@ describe("workStorageRoot bounded checks", () => {
       expect(existsSync(join(dataDir, "running.lock"))).toBe(true);
     } finally {
       copies.dispose();
+    }
+  });
+
+  it("Rule 4: corrupt storage-root.json fails closed until explicit set(), and layout subscribers follow reload and set", async () => {
+    const sandbox = makeTemp("inf-wsr-corrupt-");
+    const dataDir = join(sandbox, "userData", "work");
+    const validRoot = join(sandbox, "vol-valid");
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(validRoot, { recursive: true });
+    const origin = makeOriginRepo(sandbox);
+
+    // Corrupt storage-root.json MUST fail closed (never fall back to mounted boot disk)
+    writeFileSync(join(dataDir, STORAGE_ROOT_FILE), "{not valid json", { mode: 0o600 });
+    const corruptStorage = new WorkStorageRoot(dataDir);
+    const copies = new WorkingCopies(dataDir, { storageRoot: corruptStorage });
+    try {
+      await corruptStorage.ready();
+      expect(corruptStorage.isMountedSync()).toBe(false);
+      expect(await corruptStorage.isMounted()).toBe(false);
+      expect(await isPruneBlocked()).toBe(true);
+      await expect(copies.prepare("task-corrupt", { origin })).rejects.toThrow(
+        WorkStorageUnmountedError,
+      );
+
+      // Explicit set() clears the corrupt-config hold and notifies subscribers
+      const seen: string[] = [];
+      const stop = corruptStorage.subscribe((layout) => seen.push(layout.worktreesDir));
+      await corruptStorage.set(validRoot);
+      stop();
+
+      expect(corruptStorage.isMountedSync()).toBe(true);
+      expect(await corruptStorage.isMounted()).toBe(true);
+      expect(await isPruneBlocked()).toBe(false);
+      expect(seen).toEqual([join(validRoot, "worktrees")]);
+
+      const prepared = await copies.prepare("task-recovered", { origin });
+      expect(prepared.dir).toBe(join(validRoot, "worktrees", "task-recovered"));
+    } finally {
+      copies.dispose();
+    }
+
+    // Fresh WorkStorageRoot + WorkingCopies constructed before ready() updates layout on reload
+    const freshStorage = new WorkStorageRoot(dataDir);
+    const seenFresh: string[] = [];
+    const stopFresh = freshStorage.subscribe((layout) => seenFresh.push(layout.worktreesDir));
+    const freshCopies = new WorkingCopies(dataDir, { storageRoot: freshStorage });
+    try {
+      await freshStorage.ready();
+      stopFresh();
+      expect(freshStorage.configuredRoot).toBe(validRoot);
+      expect(seenFresh).toEqual([join(validRoot, "worktrees")]);
+      expect(freshCopies.worktreesDir).toBe(join(validRoot, "worktrees"));
+    } finally {
+      freshCopies.dispose();
     }
   });
 });

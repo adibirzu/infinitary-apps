@@ -218,10 +218,10 @@ export const workHoursFileSchema = z.strictObject({
 export type WorkHoursFile = z.infer<typeof workHoursFileSchema>;
 
 /**
- * Each work computer's configured project storage folder (docs/helper.md,
- * "Project storage folder"): one entry per device id. No entry means the
- * computer's default `userData/work/` folder. A file of its own beside the
- * list so an older app still reads the rest.
+ * Each work computer's configured project storage folder
+ * (docs/helper/project-storage-folder.md): one entry per device id. No entry
+ * means the computer's default `userData/work/` folder. A file of its own
+ * beside the list so an older app still reads the rest.
  */
 export const STORAGE_ROOTS_FILE = "storage-roots.json";
 export const storageRootsFileSchema = z.strictObject({

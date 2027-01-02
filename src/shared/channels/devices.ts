@@ -436,7 +436,7 @@ export const deviceChannels = {
   },
   // Where a work computer keeps its project copies (`repos/`, `worktrees/`,
   // `worktree-pool/`, `worktree-seeds/`, `worktree-trash/`); null resets to
-  // its default `userData/work/` folder (docs/helper.md, "Project storage folder").
+  // its default `userData/work/` folder (docs/helper/project-storage-folder.md).
   "inf:devices:set-storage-root": {
     effect: "change",
     surface: "core",

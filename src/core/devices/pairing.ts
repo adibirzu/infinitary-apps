@@ -208,7 +208,7 @@ export class DevicePairing implements PairedDevices {
   readonly names: PairingNames;
   /** The hours each computer takes work the app places (docs/devices.md, "Work hours"). */
   readonly hours: PairingHours;
-  /** Each work computer's configured project storage folder (docs/helper.md, "Project storage folder"). */
+  /** Each work computer's configured project storage folder (docs/helper/project-storage-folder.md). */
   readonly storageRoots: PairingStorageRoot;
   /** What the captain allows each device (docs/devices.md, "What a computer can do"). */
   private readonly abilities: PairingAbilities;

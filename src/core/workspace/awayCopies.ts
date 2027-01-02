@@ -24,7 +24,7 @@ const letGo = new Set<string>();
 
 /**
  * Guards that skip `git worktree prune` whenever a configured external
- * storage volume is absent (docs/helper.md, "Project storage folder").
+ * storage volume is absent (docs/helper/project-storage-folder.md).
  */
 const pruneGuards = new Map<string, () => boolean | Promise<boolean>>();
 

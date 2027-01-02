@@ -50,7 +50,6 @@ import {
 } from "@shared/tailscale";
 import { TERMINAL_STEP_ORDER, terminalStepOrders } from "@shared/terminalStep";
 import { isTerminalOrderChannel } from "@shared/terminals";
-import { worktreesDirOf } from "@shared/work";
 import { browserOrders, isBrowserOrderChannel } from "@shared/workBrowsers";
 import { WORK_STORAGE_SET_ORDER, workStorageOrders } from "@shared/workStorageRoot";
 import {
@@ -435,8 +434,15 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
     },
   });
   const unguardCrew = guardsCrewPrograms({ shellGroups, loadLine });
-  // This computer's configured project storage root (docs/helper.md, "Project storage folder").
+  // This computer's configured project storage root (docs/helper/project-storage-folder.md).
   const workStorage = new WorkStorageRoot(dataDir);
+  const workAreaDiskRoot = {
+    path: workStorage.layout().worktreesDir,
+    location: { kind: "work-area" as const },
+  };
+  const stopWorkStorageWatch = workStorage.subscribe((layout) => {
+    workAreaDiskRoot.path = layout.worktreesDir;
+  });
   // The one PlacedTasks of this run, which the conversations write through,
   // so the open tasks it keeps in memory see every close (docs/helper.md).
   const placedTasks = new PlacedTasks(dataDir, () => workStorage.layout().worktreesDir);
@@ -483,7 +489,7 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
         { path: dirname(dataDir), location: { kind: "app-data" } },
         { path: dataDir, location: { kind: "helper-data" } },
         { path: placedTasks.tasksDir, location: { kind: "task-area" } },
-        { path: workStorage.layout().worktreesDir, location: { kind: "work-area" } },
+        workAreaDiskRoot,
       ],
       tasks: () =>
         placedTasks.open().map((task) => {
@@ -792,7 +798,7 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
     // As with the sign-ins: conversations loaded after a stop would never close.
     if (stopped && !conversations) return Promise.reject(new Error("This computer is stopping."));
     if (handedOver && !conversations) return Promise.reject(new Error(HANDED_OVER_WORDS));
-    conversations ??= Promise.all([leftSignedOut, policyOwner])
+    conversations ??= Promise.all([leftSignedOut, policyOwner, workStorage.ready()])
       .then(([, policy]) =>
         (
           options.conversations ??
@@ -894,6 +900,7 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
     orgTelemetry?.stop();
     stopLocalYes();
     clearInterval(alive);
+    stopWorkStorageWatch();
     resources.dispose();
     awake?.dispose();
     takeOver?.dispose();
@@ -1163,9 +1170,6 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
       }
       if (channel === WORK_STORAGE_SET_ORDER) {
         const [{ root }] = workStorageOrders[WORK_STORAGE_SET_ORDER].request.parse(args);
-        if (conversationsHeld?.setStorageRoot) {
-          return conversationsHeld.setStorageRoot(root);
-        }
         const { layout, mount } = await workStorage.set(root);
         return {
           ok: true as const,
