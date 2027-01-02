@@ -381,6 +381,7 @@ export class WorkStorageRoot {
       if (this.configured !== prev) this.notify();
     } catch (caught) {
       // Fail closed if storage-root.json cannot be read or parsed; never fall back to boot disk.
+      // i18n-exempt: internal config read error held for mount diagnostics
       this.configError =
         caught instanceof Error ? caught.message : "storage-root.json could not be read";
       this.mountedCache = false;
