@@ -5,6 +5,7 @@ import {
   receiveMessageOnPort,
   Worker,
 } from "node:worker_threads";
+import { background } from "../background";
 
 /**
  * The thread that saves what a running turn says to its session file: Pi's
@@ -193,7 +194,7 @@ export class SessionSaveThread {
       const left = until - performance.now();
       if (left > 0) Atomics.wait(live.answered, 0, answered, left);
       else {
-        void live.worker.terminate();
+        background.start("stop-session-save-thread", live.worker.terminate());
         // i18n-exempt: a line in the app's own log, read in English like its others
         this.lost(live, `a session save took longer than ${WAIT_MS} ms`);
       }

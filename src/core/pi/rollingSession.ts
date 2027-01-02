@@ -18,6 +18,7 @@ import { isCustomApiProvider } from "@shared/customApi";
 import { isMessageTooBig, isProviderRefusal } from "@shared/plainProblem";
 import type { Reasoning } from "@shared/reasoning";
 import { SEAT_COMMAND_TOOL_NAME } from "../axi/seatCommands";
+import { background } from "../background";
 import type { ServedInstructions, ServedMessage, ServedState } from "../orchestrator/seat";
 import { modelTurnsErrorMessage } from "../session/bounds";
 import { compactionNow } from "../session/compaction";
@@ -982,13 +983,16 @@ export class PiRollingSession implements ModelSession {
     this.asking?.abort();
     // abort() waits for Pi's run (including noncancellable callbacks), unlike
     // dispose(), which immediately disconnects the transcript writer.
-    void this.session
-      .abort()
-      .then(async () => {
-        await Promise.all(this.promptFinishes);
-        if (!this.letGo) this.release();
-      })
-      .catch(this.failClosed);
+    background.start(
+      "save-ended-session",
+      this.session
+        .abort()
+        .then(async () => {
+          await Promise.all(this.promptFinishes);
+          if (!this.letGo) this.release();
+        })
+        .catch(this.failClosed),
+    );
   }
 
   /**
@@ -1011,7 +1015,8 @@ export class PiRollingSession implements ModelSession {
     this.session.dispose();
     // A run let go of can leave its last message on the way to disk, and the store is free only after it.
     const saving = this.session.sessionManager.whenSaved();
-    if (saving) void saving.then(this.markClosed, this.markClosed);
+    if (saving)
+      background.start("close-saved-session", saving.then(this.markClosed, this.markClosed));
     else this.markClosed();
   }
 
@@ -1209,7 +1214,11 @@ export class PiRollingSession implements ModelSession {
         }
       };
       const saving = manager.whenSaved();
-      if (saving) void saving.then(tellRead, () => {});
+      if (saving)
+        background.start(
+          "tell-saved-input-read",
+          saving.then(tellRead, () => {}),
+        );
       else tellRead();
     });
   }

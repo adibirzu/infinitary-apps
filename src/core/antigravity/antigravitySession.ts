@@ -9,6 +9,7 @@ import * as m from "@shared/i18n/messages.generated";
 import type { ReasoningCapabilities } from "@shared/modelSlots";
 import { keepsOneAccount } from "@shared/providers";
 import type { Reasoning } from "@shared/reasoning";
+import { background } from "../background";
 import { hostEnv, withTaskShell } from "../hostEnv";
 import type { ServedInstructions, ServedState } from "../orchestrator/seat";
 import { processRoots } from "../placed/processRoots";
@@ -1292,7 +1293,7 @@ export class AntigravitySession implements ModelSession {
     };
     // Whoever waited for the turn finds all of it in its record.
     const saving = this.record?.saved();
-    if (saving) void saving.then(settle);
+    if (saving) background.start("end-saved-turn", saving.then(settle));
     else settle();
   }
 
