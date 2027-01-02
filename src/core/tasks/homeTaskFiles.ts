@@ -278,8 +278,12 @@ export function startHomeTaskFiles(
     deleteInBackground: (dir) => workspace.deleteInBackground(dir),
   });
   void retiredClaudeFolders.sweep();
-  tasks.onChange((event) => {
-    if (event.kind === "closed") void retiredClaudeFolders.sweep();
+  tasks.onChange(({ taskIds }) => {
+    const anyClosed = taskIds.some((id) => {
+      const record = tasks.get(id);
+      return record !== undefined && TaskService.isClosed(record);
+    });
+    if (anyClosed) void retiredClaudeFolders.sweep();
   });
   ticker.register("retired-claude-folders", 60 * 60 * 1000, () => retiredClaudeFolders.sweep());
   // The row's counts of what each length would delete include the files
