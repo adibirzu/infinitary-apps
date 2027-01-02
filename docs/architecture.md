@@ -1826,8 +1826,7 @@ A full or failing disk can refuse any one commit of a crewmate's start, of its t
   so after the last attempt they are set aside as any undelivered message is.
   A stop asked before that end is saved holds: words the conversation had read do not go again.
   The refused line leaves the file as it was,
-  and a new file goes away again
-  (`_persist` in `patches/@earendil-works__pi-coding-agent@1.10.0.patch`,
+  and a new file goes away again (`_persist` in `patches/@earendil-works__pi-coding-agent@1.10.0.patch`,
   and `src/core/storage/sessionSaveThread.ts` for a running turn's messages):
   half a line would swallow the next one and cut off the history before it.
   Pi and another computer pass on only the words of such a refusal, so its code is read back from them (`src/core/session/noSpace.ts`).
