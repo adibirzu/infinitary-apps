@@ -553,6 +553,8 @@ So a running turn waits for its message to be saved, and the app does not:
   An input reads as read (`input_read`) once it is saved.
 - **A failed save fails its turn.**
   The thread takes a half-written save back out of the file, and Pi takes the entry back out of the open conversation, so later entries never follow one the file lacks.
+  When the disk refuses to take it back too, the file's owner keeps what is left, as main-thread writes do (`undoRefused` in the patch).
+  Its next write, on the thread or off it, takes that back first and writes nothing while the disk still refuses.
   A tool's result lost this way leaves its call unanswered.
   Before the conversation's next request the call gets the answer a reopened record gives it, that its outcome is unknown (`PiRollingSession.answerLostCalls`).
   No request goes out without that answer: a disk that refuses it too ends the prompt with its error.
@@ -1824,7 +1826,9 @@ A full or failing disk can refuse any one commit of a crewmate's start, of its t
   so after the last attempt they are set aside as any undelivered message is.
   A stop asked before that end is saved holds: words the conversation had read do not go again.
   The refused line leaves the file as it was,
-  and a new file goes away again (`_persist` in `patches/@earendil-works__pi-coding-agent@1.10.0.patch`):
+  and a new file goes away again
+  (`_persist` in `patches/@earendil-works__pi-coding-agent@1.10.0.patch`,
+  and `src/core/storage/sessionSaveThread.ts` for a running turn's messages):
   half a line would swallow the next one and cut off the history before it.
   Pi and another computer pass on only the words of such a refusal, so its code is read back from them (`src/core/session/noSpace.ts`).
 - **A cancel during a start stands.**

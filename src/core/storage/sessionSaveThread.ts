@@ -18,10 +18,14 @@ import {
  * - The thread calls the file system itself, never through Node's shared
  *   file pool, so a save waiting on the disk holds up no other file read.
  * - A save that fails is taken back out of the file, so what follows it
- *   never joins half a line.
+ *   never joins half a line. What the disk refuses to take back too goes to
+ *   the file's owner (`RefusedUndo`), whose next write takes it back first.
  * - A save asked for keeps its process alive until it is answered, as a
  *   pending file write would, and an idle thread keeps none alive.
  */
+
+/** What a refused save left in `file`: all of it when `first`, else what follows `offset`. */
+export type RefusedUndo = { file: string; first: boolean; offset: number };
 
 /** What one save adds to its session file. */
 export type SessionSave = {
@@ -29,10 +33,15 @@ export type SessionSave = {
   text: string;
   /** The save makes the file, and fails when it is already there. */
   first?: boolean;
+  /** What an earlier save could not take back: this one does, or is refused and writes nothing. */
+  undo?: RefusedUndo;
 };
 
-/** Where the saved text starts in the file, in bytes, or why the file does not hold it. */
-export type SessionSaveOutcome = { offset: number } | { error: Error };
+/**
+ * Where the saved text starts in the file, in bytes, or why the file does not
+ * hold it, with what is still to be taken back before its owner's next write.
+ */
+export type SessionSaveOutcome = { offset: number } | { error: Error; undo?: RefusedUndo };
 
 /** A save asked for: `wait` holds the calling thread until its outcome was told. */
 export type AskedSave = { wait(): void };
@@ -51,25 +60,41 @@ const WAIT_MS = 60_000;
  */
 const CORE = `
 function sessionSaver(fs, path) {
-  return function save(ask) {
-    if (ask.first) fs.mkdirSync(path.dirname(ask.file), { recursive: true });
-    const fd = fs.openSync(ask.file, ask.first ? "wx" : "a");
-    try {
-      const offset = fs.fstatSync(fd).size;
+  function takeBack(undo) {
+    if (undo.first) fs.rmSync(undo.file, { force: true });
+    // By its path: Windows cuts no file through a descriptor opened to append.
+    else if (fs.existsSync(undo.file)) fs.truncateSync(undo.file, undo.offset);
+  }
+  return function save({ file, bytes, first = false, undo }) {
+    if (undo) {
       try {
-        fs.writeFileSync(fd, ask.bytes);
+        takeBack(undo);
       } catch (error) {
-        try {
-          if (ask.first) fs.unlinkSync(ask.file);
-          // By its path: Windows cuts no file through a descriptor opened to append.
-          else fs.truncateSync(ask.file, offset);
-        } catch {}
-        throw error;
+        throw Object.assign(error, { undo });
       }
-      return offset;
-    } finally {
-      fs.closeSync(fd);
     }
+    if (first) fs.mkdirSync(path.dirname(file), { recursive: true });
+    const fd = fs.openSync(file, first ? "wx" : "a");
+    let offset = first ? 0 : undefined;
+    try {
+      try {
+        offset ??= fs.fstatSync(fd).size;
+        fs.writeFileSync(fd, bytes);
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (error) {
+      if (offset === undefined) throw error;
+      const left = { file, first, offset };
+      try {
+        takeBack(left);
+      } catch {
+        // The file's owner keeps it for its next write, here or on its own thread.
+        error.undo = left;
+      }
+      throw error;
+    }
+    return offset;
   };
 }
 `;
@@ -88,6 +113,7 @@ parentPort.on("message", (ask) => {
       id: ask.id,
       error: error && error.message ? error.message : String(error),
       code: error && typeof error.code === "string" ? error.code : undefined,
+      undo: error ? error.undo : undefined,
     };
   }
   workerData.answers.postMessage(answer);
@@ -100,15 +126,18 @@ parentPort.on("message", (ask) => {
 /** The save as the thread runs it, for a test to run on its own thread with a file system it chooses. */
 export function sessionSaverCore(
   fs: typeof import("node:fs"),
-): (ask: { file: string; bytes: Uint8Array; first?: boolean }) => number {
+): (ask: Omit<SessionSave, "text"> & { bytes: Uint8Array }) => number {
   // i18n-exempt: the saver's own source, which no person reads
   return new Function(`${CORE}\nreturn sessionSaver;`)()(fs, path);
 }
 
-type Answer = { id: number; offset: number } | { id: number; error: string; code?: string };
+type Answer =
+  | { id: number; offset: number }
+  | { id: number; error: string; code?: string; undo?: RefusedUndo };
 
 type Pending = {
   file: string;
+  undo: RefusedUndo | undefined;
   settled: (outcome: SessionSaveOutcome) => void;
   /** Told once this save, and so every save asked before it, was told. */
   after: (() => void)[];
@@ -137,7 +166,7 @@ export class SessionSaveThread {
     const bytes = new TextEncoder().encode(text);
     live.worker.postMessage({ id, ...where, bytes }, [bytes.buffer]);
     if (this.pending.size === 0) live.worker.ref();
-    this.pending.set(id, { file: ask.file, settled, after: [] });
+    this.pending.set(id, { file: ask.file, undo: ask.undo, settled, after: [] });
     return { wait: () => this.wait(id) };
   }
 
@@ -188,7 +217,10 @@ export class SessionSaveThread {
     this.settle(
       save,
       "error" in answer
-        ? { error: Object.assign(new Error(answer.error), { code: answer.code }) }
+        ? {
+            error: Object.assign(new Error(answer.error), { code: answer.code }),
+            undo: answer.undo,
+          }
         : { offset: answer.offset },
     );
   }
@@ -209,7 +241,7 @@ export class SessionSaveThread {
     live.answers.close();
     const saves = [...this.pending.values()];
     this.pending.clear();
-    for (const save of saves) this.settle(save, { error: new Error(why) });
+    for (const save of saves) this.settle(save, { error: new Error(why), undo: save.undo });
   }
 
   private started(): Live {

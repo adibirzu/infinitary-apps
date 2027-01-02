@@ -424,8 +424,8 @@ describe.each([
     expectOneChain(text);
   });
 
-  const NO_SPACE = "ENOSPC: no space left on device, write";
-  /** A disk nearly full, which refuses the first results and answers and takes the other messages. */
+  const REFUSED = "EIO: i/o error, write";
+  /** A failing disk, which refuses the first results and answers and takes the other messages. */
   const refuseResults = (count: number) => {
     const append = SessionManager.prototype.appendMessage;
     let asked = 0;
@@ -434,7 +434,7 @@ describe.each([
       ...args
     ) {
       if (args[0].role === "toolResult" && asked++ < count)
-        throw Object.assign(new Error(NO_SPACE), { code: "ENOSPC" });
+        throw Object.assign(new Error(REFUSED), { code: "EIO" });
       return append.apply(this, args);
     });
   };
@@ -450,7 +450,7 @@ describe.each([
     refuseResults(1);
     const { session, events, bodies } = await steered();
     await session.prompt("Synthetic tool work");
-    expect(failures(events)).toEqual([NO_SPACE]);
+    expect(failures(events)).toEqual([REFUSED]);
     const sent = asking(bodies(), "And this?");
     expect(sent.split(UNANSWERED_CALL_TEXT)).toHaveLength(2);
     expect(sent).not.toContain("No result provided");
@@ -460,7 +460,7 @@ describe.each([
   it("ends the prompt when the disk refuses the answer too, and the next one answers it", async () => {
     refuseResults(2);
     const { session, bodies } = await steered();
-    await expect(session.prompt("Synthetic tool work")).rejects.toMatchObject({ code: "ENOSPC" });
+    await expect(session.prompt("Synthetic tool work")).rejects.toMatchObject({ code: "EIO" });
     expect(asking(bodies(), "And this?"), "no request goes out with the call unanswered").toBe("");
     expect(session.takeUndeliveredSteers()).toEqual(["And this?"]);
 

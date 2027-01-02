@@ -2,7 +2,11 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ContractStamp, SessionImage } from "../session/session";
-import { type SessionSaveOutcome, sessionSaveThread } from "../storage/sessionSaveThread";
+import {
+  type RefusedUndo,
+  type SessionSaveOutcome,
+  sessionSaveThread,
+} from "../storage/sessionSaveThread";
 
 /**
  * The app's own record of an Antigravity conversation, written as it
@@ -20,8 +24,9 @@ import { type SessionSaveOutcome, sessionSaveThread } from "../storage/sessionSa
  *
  * Its entries are saved off the main thread, in order, one save at a time
  * (`sessionSaveThread`). The program goes on whatever the disk does, so
- * entries a save could not write wait and go with the next one, and the file
- * never holds an entry before the one it follows.
+ * entries a save could not write wait and go with the next one, which first
+ * takes back what the disk kept of them, and the file never holds an entry
+ * before the one it follows.
  */
 
 type Entry = Record<string, unknown>;
@@ -46,6 +51,8 @@ export class AntigravityRecord {
   private stamped: string | null = null;
   /** The lines the save thread was not given yet, oldest first. */
   private unsaved = "";
+  /** What a refused save left in the file, for the next one to take back first. */
+  private undo: RefusedUndo | undefined;
   private saving: Promise<void> | undefined;
   private saveFailed = false;
 
@@ -206,6 +213,7 @@ export class AntigravityRecord {
     const settled = (outcome: SessionSaveOutcome) => {
       this.saving = undefined;
       const failed = "error" in outcome;
+      this.undo = failed ? outcome.undo : undefined;
       if (failed) {
         this.unsaved = text + this.unsaved;
         if (!this.saveFailed)
@@ -215,9 +223,12 @@ export class AntigravityRecord {
       done(this.saving);
     };
     try {
-      sessionSaveThread().save({ file: this.path, text }, settled);
+      sessionSaveThread().save({ file: this.path, text, undo: this.undo }, settled);
     } catch (error) {
-      settled({ error: error instanceof Error ? error : new Error(String(error)) });
+      settled({
+        error: error instanceof Error ? error : new Error(String(error)),
+        undo: this.undo,
+      });
     }
   }
 

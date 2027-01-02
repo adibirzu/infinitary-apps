@@ -126,7 +126,11 @@ describe("a session's saves", () => {
     expect(
       await saved(thread, { file: crew, text: FIRST, first: true }, { file: crew, text: SECOND }),
     ).toEqual([lost, lost]);
-    expect(await saved(thread, { file: crew, text: THIRD })).toEqual([lost]);
+    const undo = { file: crew, first: false, offset: Buffer.byteLength(FIRST) };
+    expect(
+      await saved(thread, { file: crew, text: THIRD, undo }),
+      "what an earlier save left is still to be taken back",
+    ).toEqual([{ ...lost, undo }]);
   });
 });
 
@@ -151,6 +155,20 @@ describe("a save the disk refuses part way", () => {
       Buffer.byteLength(FIRST),
     );
     expect(fs.readFileSync(crew, "utf8")).toBe(FIRST + THIRD);
+  });
+
+  it("is taken back too when the disk refuses it only as the file closes", () => {
+    const crew = file();
+    sessionSaverCore(fs)({ file: crew, bytes: bytes(FIRST), first: true });
+    const quota = {
+      ...fs,
+      closeSync: (fd: number) => {
+        fs.closeSync(fd);
+        throw Object.assign(new Error("EDQUOT: disk quota exceeded, close"), { code: "EDQUOT" });
+      },
+    } as unknown as typeof fs;
+    expect(() => sessionSaverCore(quota)({ file: crew, bytes: bytes(SECOND) })).toThrow("EDQUOT");
+    expect(fs.readFileSync(crew, "utf8")).toBe(FIRST);
   });
 
   it("leaves no file when it was the first, so the conversation can still make it", () => {

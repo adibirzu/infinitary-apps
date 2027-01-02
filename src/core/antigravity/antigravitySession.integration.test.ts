@@ -26,6 +26,7 @@ import { codingSpec } from "../../../tests/helpers/codingSession";
 import { crewmateToolDelegate } from "../../../tests/helpers/crewmateToolDelegate";
 import { holdFile } from "../../../tests/helpers/heldFile";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
+import { smallDisk } from "../../../tests/helpers/smallDisk";
 import { CREWMATE_TOOLS } from "../pi/crewmateTaskTools";
 import { processRoots } from "../placed/processRoots";
 import { actionKey } from "../policy/actionOrder";
@@ -1247,6 +1248,14 @@ describe("an Antigravity crewmate's record on a disk that holds or refuses a sav
   const TURNS: AgyScenario = {
     turns: [[{ say: "Read." }], [{ say: "Rebased." }], [{ say: "Tested." }]],
   };
+  const THREE_TURNS = [
+    "user: Read the brief.",
+    "assistant: Read.",
+    "user: Rebase the footer fix.",
+    "assistant: Rebased.",
+    "user: Run the tests.",
+    "assistant: Tested.",
+  ];
   /** Each message's role and words, checking that every entry follows the one before it. */
   const told = (text: string) => {
     const [, ...entries] = text
@@ -1357,13 +1366,30 @@ describe("an Antigravity crewmate's record on a disk that holds or refuses a sav
     expect(run.events.filter((event) => event.type === "turn_failed")).toEqual([]);
 
     await session.prompt("Run the tests.");
-    expect(told(readFileSync(file, "utf8"))).toEqual([
-      "user: Read the brief.",
-      "assistant: Read.",
-      "user: Rebase the footer fix.",
-      "assistant: Rebased.",
-      "user: Run the tests.",
-      "assistant: Tested.",
-    ]);
+    expect(told(readFileSync(file, "utf8"))).toEqual(THREE_TURNS);
+  });
+
+  it.each([
+    ["first", 0],
+    ["second", 1],
+  ])("takes back first what the disk kept of a %s turn it refused", async (_, refused) => {
+    const run = setUp(TURNS);
+    const disk = smallDisk(run.recordDir);
+    try {
+      let session: ModelSession | undefined;
+      for (const [turn, words] of [
+        "Read the brief.",
+        "Rebase the footer fix.",
+        "Run the tests.",
+      ].entries()) {
+        if (turn === refused) disk.fill(100, { keepsHalf: true });
+        session ??= await run.start();
+        await session.prompt(words);
+        disk.free();
+      }
+      expect(told(readFileSync(session?.recordPath() as string, "utf8"))).toEqual(THREE_TURNS);
+    } finally {
+      disk.restore();
+    }
   });
 });
