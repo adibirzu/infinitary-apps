@@ -257,8 +257,7 @@ For Infinitary-managed `~/.claude-infinitary-*` account folders on both the firs
 `RetiredClaudeWorktreeFolders` (`src/core/claude/pruneRetiredWorktreeFolders.ts`) removes a retired worktree's project folder — at start-up,
 once an hour,
 and when a task closes on the first mate's computer,
-and at start-up and once an hour on a computer that runs work —
-failing closed unless all four conditions hold:
+and at start-up and once an hour on a computer that runs work — failing closed unless all four conditions hold:
 the folder sits in an Infinitary-managed account folder and encodes a retired worktree path under `worktreesDir` that no longer exists and is neither live nor pooled;
 its task is closed with no open or closing session;
 every session JSONL matches the app's durable copy by size and SHA-256 right before removal with no newer copy in another Claude folder;

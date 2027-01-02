@@ -496,9 +496,7 @@ type SessionIndexResult =
   | { ok: true; index: Map<string, IndexedSession[]> }
   | { ok: false; reason: string };
 
-async function indexClaudeSessions(
-  configDirs: readonly string[],
-): Promise<SessionIndexResult> {
+async function indexClaudeSessions(configDirs: readonly string[]): Promise<SessionIndexResult> {
   const index = new Map<string, IndexedSession[]>();
   for (const configDir of new Set(configDirs)) {
     const projectsDir = join(configDir, "projects");
