@@ -91,6 +91,7 @@ import {
   USAGE_WRAPPED_CHOICES,
   USAGE_WRAPPED_OPENED,
   WORK_JOINS_HOME,
+  WORK_STORAGE_ROOT,
   WORK_UPDATE_SAVING,
   X_INTEGRATION,
 } from "./cardCompatibility";
@@ -253,6 +254,8 @@ export function unreadLook(hello: ViewHello): string[] {
     ...(listsChange(hello.changes, LOAD_SCHEDULER) ? [] : ["scheduler"]),
     // A computer's work hours, which an older view's strict device list and own names cannot read.
     ...(listsChange(hello.changes, COMPUTER_WORK_HOURS) ? [] : ["workHours"]),
+    // A work computer's project storage folder, which an older view's strict device list cannot read.
+    ...(listsChange(hello.changes, WORK_STORAGE_ROOT) ? [] : ["storageRoot"]),
     // A work service that could not join its home, which an older view's strict device list cannot read.
     ...(listsChange(hello.changes, WORK_JOINS_HOME) ? [] : ["joinFailed"]),
     // A device's own name under the one the person chose, which an older view's strict device list cannot read.

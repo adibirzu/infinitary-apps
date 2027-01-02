@@ -13,6 +13,7 @@ import {
 } from "@shared/devices";
 import { remoteLoginAddressSchema } from "@shared/remoteLogin";
 import { workHoursSchema } from "@shared/workHours";
+import { workStorageRootSchema } from "@shared/workStorageRoot";
 import { z } from "zod";
 
 /** A saved file in `dir` read through its schema; undefined when it is not there, and throws when it cannot be read. */
@@ -215,6 +216,19 @@ export const workHoursFileSchema = z.strictObject({
   own: workHoursSchema.optional(),
 });
 export type WorkHoursFile = z.infer<typeof workHoursFileSchema>;
+
+/**
+ * Each work computer's configured project storage folder (docs/helper.md,
+ * "Project storage folder"): one entry per device id. No entry means the
+ * computer's default `userData/work/` folder. A file of its own beside the
+ * list so an older app still reads the rest.
+ */
+export const STORAGE_ROOTS_FILE = "storage-roots.json";
+export const storageRootsFileSchema = z.strictObject({
+  version: z.literal(1),
+  devices: z.record(z.string().min(1).max(64), workStorageRootSchema),
+});
+export type StorageRootsFile = z.infer<typeof storageRootsFileSchema>;
 
 /**
  * What the captain allows each device (docs/devices.md, "What a computer can

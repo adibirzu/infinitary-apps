@@ -453,4 +453,11 @@ Infinitary 不得不用密碼放入自己金鑰的電腦不在其中。
 
 Tailscale 僅能看到電腦在你的 tailnet 中線上，以及直連不通時中繼的加密 WireGuard 封包；它永遠看不到你的任務、訊息、檔案或金鑰，且 Tailscale 日誌上傳在編譯時已被移除。
 
+## 專案儲存資料夾 {#project-storage-folder}
+
+預設情況下，每台工作電腦都會將專案副本（`repos/`、`worktrees/`、`worktree-pool/`、`worktree-seeds/` 與 `worktree-trash/`）保存在本地應用程式資料夾中。
+若要將這些副本存放在其他資料夾或外接磁碟（例如 `/Volumes/ExternalNVME/infinitary`），請在任一控制視窗中開啟 **設定 → 裝置**，選擇該工作電腦，然後按下 **變更資料夾**。
+配對資訊（`home.json`）、登入資訊（`accounts/`、`forges/`）與鎖定檔案始終保留在本地應用程式資料夾內。
+當已設定的外接磁碟區中斷連線或無法存取時，工作電腦會拒絕啟動新任務並略過 `git worktree prune` 與清理，確保現有的工作樹連結在磁碟重新連線前維持完整。
+
 另請參閱 [iPhone 和 iPad](/zh-hant/iphone-and-ipad/) 和 [疑難排解](/zh-hant/troubleshooting/)。

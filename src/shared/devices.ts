@@ -19,6 +19,7 @@ import { phoneTailscaleSchema } from "./tailscale";
 import { updateLetGoSchema, updateWorkSchema } from "./update";
 import { workHoursSchema } from "./workHours";
 import { deviceWorkSetupSchema } from "./workSetup";
+import { workStorageRootSchema } from "./workStorageRoot";
 
 export { dialAddressSchema, splitDialAddress, typedDialAddress } from "./dialAddress";
 
@@ -699,6 +700,12 @@ export const deviceViewSchema = z.strictObject({
    * `computer-work-hours` is sent the row without it.
    */
   workHours: workHoursSchema.optional(),
+  /**
+   * Configured absolute folder where this work computer stores `repos/`,
+   * `worktrees/`, `worktree-pool/`, `worktree-seeds/`, and `worktree-trash/`
+   * (docs/helper.md, "Project storage folder"). Absent means default `userData/work/`.
+   */
+  storageRoot: workStorageRootSchema.optional(),
   /**
    * The macOS user a computer that runs work runs as, as it said when it
    * joined; absent for a view.

@@ -1,0 +1,17 @@
+{
+  "entries": [
+    {
+      "id": "work-computer-storage-root",
+      "kind": "feature",
+      "area": "devices",
+      "title": "Choose where a work computer keeps project copies",
+      "body": "In Settings → Devices, you can choose a folder—including an external drive—where a work computer keeps project repositories and task worktrees, while pairing, sign-ins, and locks stay in the local app folder. If an external drive is unplugged, new tasks are refused and git cleanup skips it so existing worktree links stay intact.",
+      "noPicture": "The Devices row adds one inline folder line and editor beside Work hours; no separate screen or visual layout changes.",
+      "docsSite": ["your-other-computers"],
+      "provenance": {
+        "origin": "change"
+      }
+    }
+  ],
+  "exclusions": []
+}

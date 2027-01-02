@@ -1300,7 +1300,8 @@
         "!src/core/homeMove/joinedContainers.integration.test.ts",
         "!src/core/orchestrator/crewBrief.contained.integration.test.ts",
         "!tests/phone-chooser-earlier-batch.test.ts",
-        "!src/core/terminals/terminals.integration.test.ts"
+        "!src/core/terminals/terminals.integration.test.ts",
+        "!src/core/helper/workStorageRoot.bounded.test.ts"
       ],
       "plugins": ["./tests/lint/unit-cohort.grit"]
     }

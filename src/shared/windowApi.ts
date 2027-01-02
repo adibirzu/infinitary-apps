@@ -719,6 +719,7 @@ export type FirstmateApi = SignInsApi & {
     ) => Promise<SchedulerAnswer>;
     /** A computer's work hours, or `"this"` for the first mate's own; null is any time. */
     setHours: (target: string, hours: WorkHours | null) => Promise<{ ok: true }>;
+    setStorageRoot: (deviceId: string, root: string | null) => Promise<{ ok: true }>;
     /** Keep it: a computer waiting to be removed once it is back stays. */
     keep: (deviceId: string) => Promise<DeviceView>;
     /**

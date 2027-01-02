@@ -108,6 +108,7 @@
   "inf:devices:set-ability": "first-mate: Ask the first mate for the card to change where the crew may work or what a device can do.",
   "inf:devices:set-hours": "task: INF-24990 — Plans phone Settings coverage for device management.",
   "inf:devices:set-scheduler": "task: INF-24990 — Plans phone Settings coverage for device management.",
+  "inf:devices:set-storage-root": "not-needed: Work-computer project storage paths are configured from a desktop controlling window in Settings -> Devices.",
   "inf:devices:sign-in": "task: INF-24981 — Brings subscription setup, sign-in and account management to both phone apps.",
   "inf:devices:sign-in:answer": "task: INF-24981 — Brings subscription setup, sign-in and account management to both phone apps.",
   "inf:devices:sign-in:cancel": "task: INF-24981 — Brings subscription setup, sign-in and account management to both phone apps.",

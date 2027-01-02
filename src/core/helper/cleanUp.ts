@@ -33,6 +33,7 @@ import { isTaskFolder, recordsOpenTask, removeTaskFolder } from "./taskFolders";
 import { cancelTrialForRemoval, packageRoutePath, trialPathOf } from "./updateTrial";
 import { isWindowsCopy, removeCopyAfterExit, sweepWindowsCopies } from "./windowsCopy";
 import { WorkingCopies } from "./workingCopies";
+import { WorkStorageRoot } from "./workStorageRoot";
 
 /**
  * What a computer that runs work takes away once its home removed it
@@ -194,7 +195,11 @@ export async function cleanUp(options: CleanUpOptions): Promise<CleanUpResult> {
   } catch {
     return finishLater();
   }
-  const copies = new WorkingCopies(dataDir);
+  const storage = new WorkStorageRoot(dataDir);
+  await storage.ready();
+  const storageLayout = storage.layout();
+  const storageMounted = await storage.isMounted();
+  const copies = new WorkingCopies(dataDir, { storageRoot: storage });
   const kept: string[] = [];
   const unreadable: string[] = [];
   const unremoved: string[] = [];
@@ -212,13 +217,21 @@ export async function cleanUp(options: CleanUpOptions): Promise<CleanUpResult> {
   let clonesNeeded = false;
   let inCopies: Dirent[] = [];
   let unlisted = false;
-  try {
-    inCopies = await entriesOf(copies.worktreesDir);
-  } catch {
-    // Nobody can tell what any copy in it holds: the folder stays whole, with every clone.
+  if (!storageMounted) {
+    // Fail closed when the configured external volume is absent: keep its paths
+    // untouched and never prune or delete local bookkeeping that tracks them.
     unlisted = true;
-    kept.push(copies.worktreesDir);
-    unreadable.push(copies.worktreesDir);
+    kept.push(storageLayout.worktreesDir, storageLayout.reposDir);
+    unreadable.push(storageLayout.worktreesDir, storageLayout.reposDir);
+  } else {
+    try {
+      inCopies = await entriesOf(copies.worktreesDir);
+    } catch {
+      // Nobody can tell what any copy in it holds: the folder stays whole, with every clone.
+      unlisted = true;
+      kept.push(copies.worktreesDir);
+      unreadable.push(copies.worktreesDir);
+    }
   }
   // Read before anything goes: the tasks' folders and the notes of the copies help tell whose each is.
   for (const entry of inCopies) {
@@ -256,13 +269,28 @@ export async function cleanUp(options: CleanUpOptions): Promise<CleanUpResult> {
     await remove(environments);
   else unremoved.push(environments);
   for (const folder of ALWAYS) await remove(join(dataDir, folder));
+  if (storageMounted && storageLayout.configuredRoot !== null) {
+    for (const dir of [
+      storageLayout.worktreePoolDir,
+      storageLayout.worktreeSeedsDir,
+      storageLayout.worktreeTrashDir,
+    ]) {
+      await remove(dir);
+    }
+  }
   for (const left of workSecretRunsLeft(dataDir, workSecretRunsDir(dataDir))) await remove(left);
   for (const path of going) await remove(path);
   if (kept.length === 0) {
     for (const path of beside) await remove(path);
-    if (!clonesNeeded) for (const folder of CLONES) await remove(join(dataDir, folder));
+    if (!clonesNeeded) {
+      for (const folder of CLONES) await remove(join(dataDir, folder));
+      if (storageMounted && storageLayout.configuredRoot !== null) {
+        await remove(storageLayout.reposDir);
+      }
+    }
   }
-  await removeEmptied(copies.worktreesDir, remove);
+  if (storageMounted) await removeEmptied(copies.worktreesDir, remove);
+  copies.dispose();
   let inTasks: Dirent[] = [];
   try {
     inTasks = await entriesOf(tasksDir);

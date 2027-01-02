@@ -453,4 +453,11 @@ Lorsque Tailscale intégré est activé, l’ordinateur apparaît dans votre tai
 
 Tailscale voit uniquement que l’ordinateur est en ligne sur votre tailnet et relaie des paquets WireGuard chiffrés lorsqu’une connexion directe échoue ; il ne voit jamais vos tâches, messages, fichiers ou clés, et l’envoi de journaux Tailscale est exclu à la compilation.
 
+## Dossier de stockage des projets {#project-storage-folder}
+
+Chaque ordinateur de travail conserve par défaut les copies de projets (`repos/`, `worktrees/`, `worktree-pool/`, `worktree-seeds/` et `worktree-trash/`) dans son dossier local de l'app.
+Pour placer ces copies dans un autre dossier ou sur un disque externe (comme `/Volumes/ExternalNVME/infinitary`), ouvrez **Réglages → Appareils** depuis n'importe quelle fenêtre de contrôle, sélectionnez l'ordinateur de travail et appuyez sur **Changer de dossier**.
+L'appairage (`home.json`), les connexions (`accounts/`, `forges/`) et les verrous restent toujours dans le dossier local de l'app.
+Lorsqu'un volume externe configuré est débranché ou absent, l'ordinateur de travail refuse les nouveaux démarrages de tâches et ignore `git worktree prune` ainsi que le nettoyage afin que les liens worktree existants restent intacts jusqu'à la reconnexion du disque.
+
 Voir aussi [iPhone et iPad](/fr/iphone-and-ipad/) et [Dépannage](/fr/troubleshooting/).

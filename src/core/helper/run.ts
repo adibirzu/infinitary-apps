@@ -52,6 +52,7 @@ import { TERMINAL_STEP_ORDER, terminalStepOrders } from "@shared/terminalStep";
 import { isTerminalOrderChannel } from "@shared/terminals";
 import { worktreesDirOf } from "@shared/work";
 import { browserOrders, isBrowserOrderChannel } from "@shared/workBrowsers";
+import { WORK_STORAGE_SET_ORDER, workStorageOrders } from "@shared/workStorageRoot";
 import {
   downloadOrders,
   packageCopyCheck,
@@ -171,6 +172,7 @@ import { endTrial, forgetWentBack, readWentBack } from "./updateTrial";
 import { helperWords, homeLabel } from "./words";
 import { startedAfterUpdate, stoppedForUpdate } from "./workForUpdate";
 import { startWorkLocalYes } from "./workLocalYes";
+import { WorkStorageRoot } from "./workStorageRoot";
 
 export {
   HELPER_LET_GO_MS,
@@ -433,9 +435,11 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
     },
   });
   const unguardCrew = guardsCrewPrograms({ shellGroups, loadLine });
+  // This computer's configured project storage root (docs/helper.md, "Project storage folder").
+  const workStorage = new WorkStorageRoot(dataDir);
   // The one PlacedTasks of this run, which the conversations write through,
   // so the open tasks it keeps in memory see every close (docs/helper.md).
-  const placedTasks = new PlacedTasks(dataDir, worktreesDirOf(dataDir));
+  const placedTasks = new PlacedTasks(dataDir, () => workStorage.layout().worktreesDir);
   const setAside = setAsideOnWork({
     dataDir,
     homeKey: joined.grant.homeKey,
@@ -479,7 +483,7 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
         { path: dirname(dataDir), location: { kind: "app-data" } },
         { path: dataDir, location: { kind: "helper-data" } },
         { path: placedTasks.tasksDir, location: { kind: "task-area" } },
-        { path: worktreesDirOf(dataDir), location: { kind: "work-area" } },
+        { path: workStorage.layout().worktreesDir, location: { kind: "work-area" } },
       ],
       tasks: () =>
         placedTasks.open().map((task) => {
@@ -797,6 +801,7 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
           dataDir,
           policy,
           tasks: placedTasks,
+          workStorage,
           ...(options.commandFolders ? { commandFolders: options.commandFolders } : {}),
           ...(options.resourcesDir ? { resourcesDir: options.resourcesDir } : {}),
           ...(placedClaudePolicy ? { placedClaudePolicy } : {}),
@@ -1155,6 +1160,19 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
             runtimeFact: askRuntime,
           },
         );
+      }
+      if (channel === WORK_STORAGE_SET_ORDER) {
+        const [{ root }] = workStorageOrders[WORK_STORAGE_SET_ORDER].request.parse(args);
+        if (conversationsHeld?.setStorageRoot) {
+          return conversationsHeld.setStorageRoot(root);
+        }
+        const { layout, mount } = await workStorage.set(root);
+        return {
+          ok: true as const,
+          root: layout.configuredRoot,
+          mounted: mount.mounted,
+          worktreesDir: layout.worktreesDir,
+        };
       }
       if (channel === LOAD_ORDER) return answerLoad(args);
       // Stop the command, pressed on a task here that macOS holds (docs/macos-privacy.md).

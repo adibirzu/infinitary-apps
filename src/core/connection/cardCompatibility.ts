@@ -97,6 +97,8 @@ export const COMPUTER_RESTARTING = contractChange("computer-restarting");
 
 /** The hours a computer takes work the app places, on its row and the home's own names (`computer-work-hours.md`). */
 export const COMPUTER_WORK_HOURS = contractChange("computer-work-hours");
+/** A work computer's configured project storage folder (`work-storage-root.md`). */
+export const WORK_STORAGE_ROOT = contractChange("work-storage-root");
 /** A computer's line about staying awake while it works, on its row and the home's own names (`computer-awake.md`). */
 export const COMPUTER_AWAKE = contractChange("computer-awake");
 

@@ -453,4 +453,11 @@ Enquanto o Tailscale integrado estiver ativo, o computador aparece na sua tailne
 
 O Tailscale vê apenas que o computador está online na sua tailnet e retransmite pacotes WireGuard criptografados quando a conexão direta falha; ele nunca vê suas tarefas, mensagens, arquivos ou chaves, e o envio de logs do Tailscale é excluído na compilação.
 
+## Pasta de armazenamento de projetos {#project-storage-folder}
+
+Por padrão, cada computador de trabalho guarda as cópias de projetos (`repos/`, `worktrees/`, `worktree-pool/`, `worktree-seeds/` e `worktree-trash/`) na sua pasta local do app.
+Para guardar essas cópias em outra pasta ou em um disco externo (como `/Volumes/ExternalNVME/infinitary`), abra **Configurações → Dispositivos** em qualquer janela de controle, selecione o computador de trabalho e pressione **Alterar pasta**.
+O pareamento (`home.json`), os logins (`accounts/`, `forges/`) e os bloqueios permanecem sempre na pasta local do app.
+Quando um volume externo configurado está desconectado ou ausente, o computador de trabalho recusa o início de novas tarefas e ignora `git worktree prune` e a limpeza, preservando os links de worktree existentes até o disco ser reconectado.
+
 Veja também [iPhone e iPad](/pt-br/iphone-and-ipad/) e [Solução de problemas](/pt-br/troubleshooting/).

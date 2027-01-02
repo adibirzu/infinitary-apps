@@ -22,6 +22,39 @@ const keepers = new Map<string, KeepsCopy>();
 /** Places whose copy the app itself took away, or is about to make again. */
 const letGo = new Set<string>();
 
+/**
+ * Guards that skip `git worktree prune` whenever a configured external
+ * storage volume is absent (docs/helper.md, "Project storage folder").
+ */
+const pruneGuards = new Map<string, () => boolean | Promise<boolean>>();
+
+/**
+ * Registers a fail-closed mount check for a work computer's storage root.
+ * While any registered guard reports unmounted (or throws), `holdingAwayCopies`
+ * skips `git worktree prune` so unmounted external drives never lose git links.
+ */
+export function guardPruneWhileUnmounted(
+  key: string,
+  isMounted: () => boolean | Promise<boolean>,
+): () => void {
+  pruneGuards.set(key, isMounted);
+  return () => {
+    if (pruneGuards.get(key) === isMounted) pruneGuards.delete(key);
+  };
+}
+
+/** True when any registered work storage root is currently unmounted. */
+export async function isPruneBlocked(): Promise<boolean> {
+  for (const isMounted of pruneGuards.values()) {
+    try {
+      if (!(await isMounted())) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 // i18n-exempt: git's own reason for a lock, which only `git worktree list` shows
 const REASON = "Infinitary: this task's folder is away";
 
@@ -55,6 +88,7 @@ export async function samePlace(one: string, other: string): Promise<boolean> {
 
 /** Runs a prune of the repository whose git folder is `common` with the open tasks' away copies locked. */
 export async function holdingAwayCopies<T>(common: string, prune: () => Promise<T>): Promise<T> {
+  if (await isPruneBlocked()) return "" as T;
   await dropHolds(common);
   try {
     for (const entry of await entriesOf(common))

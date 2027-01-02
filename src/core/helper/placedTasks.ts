@@ -228,7 +228,7 @@ export class PlacedTasks {
    */
   constructor(
     dataDir: string,
-    private readonly worktreesDir?: string,
+    private readonly worktreesDir?: string | (() => string),
     outboxWriter: OutboxTransportFactory = outboxThread,
   ) {
     this.outboxes = new OutboxWriter(
@@ -256,9 +256,13 @@ export class PlacedTasks {
     migrateConversations(dataDir);
   }
 
+  private currentWorktreesDir(): string | undefined {
+    return typeof this.worktreesDir === "function" ? this.worktreesDir() : this.worktreesDir;
+  }
+
   /** The task's folders, by the layout the home names them with in the crewmate's messages. */
   folders(task: string) {
-    return placedTaskFolders(this.tasksDir, this.checked(task), this.worktreesDir);
+    return placedTaskFolders(this.tasksDir, this.checked(task), this.currentWorktreesDir());
   }
 
   /** When the task last worked here, by the state each of its turns writes; null before its first. */

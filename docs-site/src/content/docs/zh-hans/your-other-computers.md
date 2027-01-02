@@ -453,4 +453,11 @@ Infinitary 不得不用密码放入自己密钥的电脑不在其中。
 
 Tailscale 仅能看到电脑在你的 tailnet 中在线，以及直连不通时中继的加密 WireGuard 数据包；它永远看不到你的任务、消息、文件或密钥，且 Tailscale 日志上传在编译时已被移除。
 
+## 项目存储文件夹 {#project-storage-folder}
+
+默认情况下，每台工作电脑都会将项目副本（`repos/`、`worktrees/`、`worktree-pool/`、`worktree-seeds/` 和 `worktree-trash/`）保存在本地应用文件夹中。
+如需将这些副本存放在其他文件夹或外接驱动器（例如 `/Volumes/ExternalNVME/infinitary`）上，请在任意控制窗口中打开 **设置 → 设备**，选择该工作电脑，然后点击 **更改文件夹**。
+配对信息（`home.json`）、登录凭据（`accounts/`、`forges/`）和锁文件始终保留在本地应用文件夹中。
+当已配置的外接卷已断开或不可用时，工作电脑会拒绝启动新任务，并跳过 `git worktree prune` 与清理操作，以确保在驱动器重新连接前不会丢失现有的工作树链接。
+
 另请参阅 [iPhone 和 iPad](/zh-hans/iphone-and-ipad/) 与[故障排查](/zh-hans/troubleshooting/)。

@@ -54,6 +54,7 @@ import type { ProjectAccounts } from "./projectAccounts";
 import { SessionHost } from "./sessionHost";
 import { PLACED_TOOL_WAIT_MS } from "./toolWait";
 import { WorkingCopies, type WorkingCopiesOptions } from "./workingCopies";
+import type { WorkStorageRoot } from "./workStorageRoot";
 
 /**
  * The conversations a computer that runs work holds, composed with this
@@ -245,6 +246,13 @@ function recordedWhenLoaded(
 
 export type Conversations = {
   host: SessionHost;
+  /** Switches this computer's configured project storage folder live. */
+  setStorageRoot?: (root: string | null) => Promise<{
+    ok: true;
+    root: string | null;
+    mounted: boolean;
+    worktreesDir: string;
+  }>;
   /** This computer's task browsers, where it has a browser engine (docs/task-browser.md, "On another computer"). */
   browsers?: ComputerBrowsers;
   /** What the containers here ask a container app, which a stop ends as it begins: `close` can wait on a save first. */
@@ -309,6 +317,7 @@ export async function startConversations(options: {
   projectAccounts?: ProjectAccounts;
   /** What a project's host names as stopping this computer's own sign-in from it. */
   projectBlock?: WorkingCopiesOptions["projectBlock"];
+  workStorage?: WorkStorageRoot;
   /**
    * Those sign-ins when this computer keeps or is making any, without loading
    * them: a Claude conversation runs on this user's login either way, and
@@ -382,6 +391,7 @@ export async function startConversations(options: {
     knownHosts: () => computerKnownHosts(options.dataDir),
     ...(options.projectAccounts ? { projectAccounts: options.projectAccounts } : {}),
     ...(options.projectBlock ? { projectBlock: options.projectBlock } : {}),
+    ...(options.workStorage ? { storageRoot: options.workStorage } : {}),
     ...(environments ? { runtimeFact: (runtime) => environments.fact(runtime) } : {}),
   });
   // Here a task owns the branch the home named for its working copy, and a
@@ -660,9 +670,11 @@ export async function startConversations(options: {
   ticker.register("resting-task-files", RESTING_PASS_MS, () => restingTaskFiles.sweep());
   return {
     host: held,
+    setStorageRoot: (root) => copies.setStorageRoot(root),
     ...(browsers ? { browsers } : {}),
     ...(environments ? { containerAsks: environments.questions } : {}),
     close: async () => {
+      copies.dispose();
       droppingPersonal?.stop();
       const closing = held.close();
       // Every browser goes with this computer's run, and every key with it,

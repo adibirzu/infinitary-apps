@@ -9,7 +9,7 @@ import {
   readSync,
 } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { forgeOf, forgePlace, type KnownForgeHost } from "@shared/forge";
 import { type SaidPart, saidLine, saidPart } from "@shared/i18n/said";
 import type { ProjectBlock } from "@shared/projectBlocks";
@@ -39,7 +39,7 @@ import { KeyedTurns } from "../keyedTurns";
 import type { RestingTaskFilesOptions } from "../tasks/restingTaskFiles";
 import { adoptTaskBranch } from "../workspace/adoptTaskBranch";
 import { writeArtifact } from "../workspace/artifacts";
-import { keepAwayCopies, letGoOf } from "../workspace/awayCopies";
+import { guardPruneWhileUnmounted, keepAwayCopies, letGoOf } from "../workspace/awayCopies";
 import { bundleRef, commitOf, sha256Of, takeBundle } from "../workspace/bundles";
 import { changeFileStats } from "../workspace/changeFileStats";
 import { seededReviewBase } from "../workspace/changeReading";
@@ -101,6 +101,7 @@ import {
 } from "../workspace/workspaceService";
 import { pathExists, repositoryOf, worktreeAdmin } from "../workspace/worktreeLink";
 import { ProjectAccounts } from "./projectAccounts";
+import { WorkStorageRoot, WorkStorageUnmountedError } from "./workStorageRoot";
 
 /** A clone still being made; it takes its own name only once whole. */
 const CLONING_PREFIX = ".cloning-";
@@ -202,6 +203,8 @@ export type WorkingCopiesOptions = Pick<WorkspaceServiceOptions, "pnpm" | "pool"
   gitCreated?: Pick<GitEndpoint, "createdBy" | "createdBranchesOf" | "carryCreated">;
   /** What a container runtime here says of itself, needed only for a task that runs in one. */
   runtimeFact?: (runtime: ContainerRuntime) => Promise<RuntimeFact>;
+  /** Configured project storage root and fail-closed mount guard; one of its own when absent. */
+  storageRoot?: WorkStorageRoot;
 };
 
 /** The runtime a task's commands run in cannot hold its container here, with what it said. */
@@ -230,14 +233,14 @@ const FETCH_TIMEOUT_MS = 2 * 60 * 1000;
 type Arriving = { file: string; size: number };
 
 export class WorkingCopies {
-  readonly worktreesDir: string;
-  private readonly reposDir: string;
+  readonly storage: WorkStorageRoot;
   private readonly bundlesDir: string;
   private readonly artifactsDir: string;
-  private readonly workspace: WorkspaceService;
-  private readonly trashDir: string;
+  private workspace: WorkspaceService;
   private readonly fetchTimeoutMs: number;
   private readonly freeBytes: (dir: string) => number;
+  private readonly workspaceOptions: Pick<WorkingCopiesOptions, "pnpm" | "pool">;
+  private readonly stopPruneGuard: () => void;
   /** One clone of a project at a time. */
   private readonly cloning = new Map<string, Promise<{ dir: string; cloned: boolean }>>();
   /** One change to a task's working copy at a time, in order. */
@@ -278,38 +281,93 @@ export class WorkingCopies {
     this.signedInAs = options.signedInAs ?? (() => true);
     this.knownHosts = options.knownHosts ?? (() => []);
     this.projectAccounts = options.projectAccounts ?? new ProjectAccounts(this.knownHosts);
-    this.worktreesDir = worktreesDirOf(dataDir);
-    this.reposDir = join(dataDir, "repos");
+    this.storage = options.storageRoot ?? new WorkStorageRoot(dataDir);
     this.defaultWorkspaceDir = join(dataDir, "default-workspace");
     this.branchesDir = join(dataDir, "task-branches");
     this.bundlesDir = join(dataDir, "bundles");
     this.artifactsDir = join(dataDir, "artifacts");
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
     this.freeBytes = options.freeBytes ?? diskFreeBytes;
-    this.trashDir = join(dataDir, "worktree-trash");
-    this.workspace = copyKeeper(
+    this.workspaceOptions = {
+      ...(options.pnpm ? { pnpm: options.pnpm } : {}),
+      ...(options.pool ? { pool: options.pool } : {}),
+    };
+    this.workspace = this.buildWorkspace();
+    this.registerAwayCopies();
+    this.stopPruneGuard = guardPruneWhileUnmounted(resolve(dataDir), () =>
+      this.storage.isMounted(),
+    );
+  }
+
+  get worktreesDir(): string {
+    return this.storage.layout().worktreesDir;
+  }
+
+  private get reposDir(): string {
+    return this.storage.layout().reposDir;
+  }
+
+  private get trashDir(): string {
+    return this.storage.layout().worktreeTrashDir;
+  }
+
+  private buildWorkspace(): WorkspaceService {
+    const layout = this.storage.layout();
+    return copyKeeper(
       {
-        worktreesDir: this.worktreesDir,
-        worktreeTrashDir: this.trashDir,
-        worktreePoolDir: join(dataDir, "worktree-pool"),
-        worktreeSeedsDir: join(dataDir, "worktree-seeds"),
+        worktreesDir: layout.worktreesDir,
+        worktreeTrashDir: layout.worktreeTrashDir,
+        worktreePoolDir: layout.worktreePoolDir,
+        worktreeSeedsDir: layout.worktreeSeedsDir,
         defaultWorkspaceDir: this.defaultWorkspaceDir,
       },
       {
-        ...(options.pnpm ? { pnpm: options.pnpm } : {}),
+        ...(this.workspaceOptions.pnpm ? { pnpm: this.workspaceOptions.pnpm } : {}),
         knownHosts: this.knownHosts,
-        pool: options.pool ?? {},
+        pool: this.workspaceOptions.pool ?? {},
         fetchTimeoutMs: this.fetchTimeoutMs,
         ownClone: (task) => this.contained.has(task),
       },
     );
-    keepAwayCopies(
-      this.worktreesDir,
-      async (dir) => (await this.branchNote(basename(dir))) !== undefined,
-    );
+  }
+
+  private registerAwayCopies(): void {
+    for (const dir of this.storage.allWorktreesDirs()) {
+      keepAwayCopies(
+        dir,
+        async (copyDir) => (await this.branchNote(basename(copyDir))) !== undefined,
+      );
+    }
+  }
+
+  /**
+   * Switches this computer's project storage folder live, keeping `home.json`,
+   * `accounts/`, `forges/`, and locks in local `userData/work/`.
+   */
+  async setStorageRoot(root: string | null): Promise<{
+    ok: true;
+    root: string | null;
+    mounted: boolean;
+    worktreesDir: string;
+  }> {
+    const { layout, mount } = await this.storage.set(root);
+    this.workspace = this.buildWorkspace();
+    this.registerAwayCopies();
+    return {
+      ok: true,
+      root: layout.configuredRoot,
+      mounted: mount.mounted,
+      worktreesDir: layout.worktreesDir,
+    };
+  }
+
+  /** Releases this instance's prune mount guard (tests and clean shutdown). */
+  dispose(): void {
+    this.stopPruneGuard();
   }
 
   list(): string[] {
+    if (!this.storage.isMountedSync()) return [];
     try {
       return readdirSync(this.worktreesDir, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && placedTaskIdSchema.safeParse(entry.name).success)
@@ -322,6 +380,7 @@ export class WorkingCopies {
   }
 
   has(task: string): boolean {
+    if (!this.storage.isMountedSync()) return false;
     try {
       lstatSync(this.dir(task));
       return true;
@@ -497,6 +556,7 @@ export class WorkingCopies {
    * pieces of an artifact that never arrived whole.
    */
   sweep(): void {
+    if (!this.storage.isMountedSync()) return;
     this.workspace.sweepPool();
     this.workspace.sweepTrash();
     void rm(this.artifactsDir, { recursive: true, force: true }).catch(() => undefined);
@@ -510,6 +570,7 @@ export class WorkingCopies {
    * the rule every copy goes by (docs/helper.md, "Its working copies").
    */
   async findLeftovers(): Promise<string[]> {
+    if (!(await this.storage.isMounted())) return [...this.leftoverTasks].sort();
     const found = new Set<string>();
     for (const repoDir of this.repoDirs())
       for (const { taskId } of await taskBranches(repoDir))
@@ -556,6 +617,7 @@ export class WorkingCopies {
     follows = false,
   ): Promise<PreparedCopy> {
     return this.serial(task, async () => {
+      await this.storage.assertMounted({ createSubdirIfVolumeMounted: true });
       await this.holdsContainer(task, runsIn);
       if (base?.task === task) throw new Error("A working copy must be separate from its source.");
       const source = base ? await this.workspaceOf(base.task) : undefined;
@@ -1208,6 +1270,7 @@ export class WorkingCopies {
    */
   retire(task: string, kept: string | null): Promise<FolderLeft> {
     return this.serial(task, async () => {
+      await this.storage.assertMounted();
       const { workspace, left } = await this.copyToGo(task);
       if (workspace) {
         const keptName = await keptRefHere(workspace.repoDir, task);
@@ -1261,6 +1324,7 @@ export class WorkingCopies {
    */
   discard(task: string): Promise<FolderLeft> {
     return this.serial(task, async () => {
+      await this.storage.assertMounted();
       // What a container still holds goes unread, so its clone is not made again for it.
       if (!this.has(task)) await forgetTaskClone(this.dir(task));
       const { workspace, left } = await this.copyToGo(task);
@@ -1329,6 +1393,7 @@ export class WorkingCopies {
   ): Promise<WorkOrderResponse<"inf:working-copy:move-in">> {
     const { task, project, seed, head } = request;
     return this.serial(task, async () => {
+      await this.storage.assertMounted({ createSubdirIfVolumeMounted: true });
       await this.holdsContainer(task, request.runsIn);
       const remote = project && "origin" in project && project.pushOrigin ? project : undefined;
       checkPushOrigin(remote);
@@ -1404,6 +1469,12 @@ export class WorkingCopies {
   ): Promise<WorkOrderResponse<"inf:working-copy:move-check">> {
     const { task, project, head, branch, needBytes, leftGoes } = request;
     return this.serial(task, async () => {
+      const mount = await this.storage.checkMount({ createSubdirIfVolumeMounted: true });
+      if (!mount.mounted) {
+        return refusedThere("space", {
+          text: new WorkStorageUnmountedError(mount.root, mount.reason).message,
+        });
+      }
       const remote = project && "origin" in project && project.pushOrigin ? project : undefined;
       try {
         checkPushOrigin(remote);

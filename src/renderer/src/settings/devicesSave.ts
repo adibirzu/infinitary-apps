@@ -14,6 +14,8 @@ export type ComputerEdits = {
   rename: (name: string | null) => Edited;
   /** Null is any time. */
   setHours: (hours: WorkHours | null) => Edited;
+  /** Null resets to the work computer's default folder. */
+  setStorageRoot?: (root: string | null) => Edited;
   /** Answers how many runs wait there when turning it off would start them, and null once turned. */
   setScheduler: (on: boolean, startWaiting: boolean) => Promise<number | null>;
 };
@@ -39,6 +41,11 @@ const withHours = <T extends { workHours?: WorkHours | undefined }>(
   { workHours: _, ...rest }: T,
   hours: WorkHours | null,
 ) => (hours ? { ...rest, workHours: hours } : rest);
+
+const withStorageRoot = <T extends { storageRoot?: string | undefined }>(
+  { storageRoot: _, ...rest }: T,
+  root: string | null,
+) => (root ? { ...rest, storageRoot: root } : rest);
 
 /** The scheduler's press: a refusal because runs wait is a question, not a failure. */
 async function turnScheduler<T>(
@@ -146,6 +153,13 @@ export function useDevicesSave(ownEntry: string | undefined) {
             deviceId,
             () => window.infinitary.devices.setHours(deviceId, hours),
             onOne(deviceId, (device) => withHours(device, hours)),
+          ),
+        setStorageRoot: (root) =>
+          edit(
+            "storage-root",
+            deviceId,
+            () => window.infinitary.devices.setStorageRoot(deviceId, root),
+            onOne(deviceId, (device) => withStorageRoot(device, root)),
           ),
         setScheduler: (on, startWaiting) =>
           turnScheduler(

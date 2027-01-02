@@ -473,4 +473,11 @@ Infinitaryを動かしているコンピューターに別のTailscaleアプリ�
 
 Tailscaleに見えるのはそのコンピューターがテールネット上でオンラインであることと、直接接続できないときに中継する暗号化WireGuardパケットだけです。タスク・メッセージ・ファイル・鍵を見ることはなく、Tailscaleのログ送信もビルド時に除外されています。
 
+## プロジェクト保存先フォルダ {#project-storage-folder}
+
+各作業コンピュータは既定で、プロジェクトのコピー（`repos/`、`worktrees/`、`worktree-pool/`、`worktree-seeds/`、`worktree-trash/`）をローカルのアプリフォルダに保存します。
+別のフォルダや外付けドライブ（`/Volumes/ExternalNVME/infinitary` など）に保存するには、任意の操作ウィンドウで **設定 → デバイス** を開き、作業コンピュータを選んで **フォルダを変更** を押します。
+ペアリング（`home.json`）、サインイン（`accounts/`、`forges/`）、およびロックは常にローカルのアプリフォルダに残ります。
+設定した外付けボリュームが外れているか見つからない場合、作業コンピュータは新しいタスクの開始を拒否し、`git worktree prune` とクリーンアップをスキップして、ドライブが再接続されるまで既存のワークツリーリンクを保護します。
+
 [iPhone と iPad](/ja/iphone-and-ipad/)、[トラブルシューティング](/ja/troubleshooting/)も参照してください。

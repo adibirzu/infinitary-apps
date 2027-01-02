@@ -33,9 +33,10 @@ import {
   someRemoteAllowed,
 } from "@shared/remoteAccess";
 import type { ComputerResourcesView } from "@shared/resources";
+import { WORK_STORAGE_SET_ORDER } from "@shared/workStorageRoot";
 import type { SystemPackageKind } from "@shared/workUpdate";
 import { interfacesFromAddresses } from "../connection/addresses";
-import { LOAD_SCHEDULER } from "../connection/cardCompatibility";
+import { LOAD_SCHEDULER, WORK_STORAGE_ROOT } from "../connection/cardCompatibility";
 import { listsChange } from "../connection/contractChanges";
 import type { CoreServices } from "../coreServices";
 import type { CoreEventSink } from "../events";
@@ -1181,7 +1182,18 @@ export async function startHomeDevices(options: {
       });
       deviceSetup = setup;
       repos.onRunsOn((repo) => setup.runsOnChanged(repo));
-      workDevices.onWorkDevice((contact) => setup.contact(contact));
+      workDevices.onWorkDevice((contact) => {
+        setup.contact(contact);
+        if (
+          workDevices.inReach(contact.deviceId) &&
+          listsChange(workDevices.version(contact.deviceId)?.changes, WORK_STORAGE_ROOT)
+        ) {
+          const root = devices.storageRoots.of(contact.deviceId) ?? null;
+          void workDevices
+            .ask(contact.deviceId, WORK_STORAGE_SET_ORDER, [{ root }])
+            .catch(() => undefined);
+        }
+      });
       // A computer on an older Firstmate is updated by itself, and the card
       // asks the captain only for what this Mac cannot do alone
       // (docs/devices.md, "Updating by itself").

@@ -1,5 +1,8 @@
 import type { CoreInvokeChannel, InvokeRequest, InvokeResponse } from "@shared/ipc";
+import { WORK_STORAGE_SET_ORDER } from "@shared/workStorageRoot";
 import { askingView } from "../askedFromAView";
+import { WORK_STORAGE_ROOT } from "../connection/cardCompatibility";
+import { listsChange } from "../connection/contractChanges";
 import type { CoreServices } from "../coreServices";
 import { setDeviceAbility, setDeviceScheduler } from "../devices/abilityChanges";
 
@@ -11,6 +14,7 @@ type DeviceSwitchHandlers = {
     | "inf:devices:set-ability"
     | "inf:devices:set-hours"
     | "inf:devices:set-scheduler"
+    | "inf:devices:set-storage-root"
   >]: (...args: InvokeRequest<C>) => Promise<InvokeResponse<C>> | InvokeResponse<C>;
 };
 
@@ -40,6 +44,19 @@ export function deviceSwitchHandlers(services: CoreServices): DeviceSwitchHandle
     "inf:devices:set-ability": (deviceId, ability, on) =>
       setDeviceAbility(services, deviceId, ability, on, askingView()),
     "inf:devices:set-hours": (target, hours) => services.devices.setHours(target, hours),
+    "inf:devices:set-storage-root": async (deviceId, root) => {
+      const saved = services.devices.setStorageRoot(deviceId, root);
+      const next = services.devices.storageRoots.of(deviceId) ?? null;
+      if (
+        services.workDevices.inReach(deviceId) &&
+        listsChange(services.workDevices.version(deviceId)?.changes, WORK_STORAGE_ROOT)
+      ) {
+        await services.workDevices
+          .ask(deviceId, WORK_STORAGE_SET_ORDER, [{ root: next }])
+          .catch(() => undefined);
+      }
+      return saved;
+    },
     "inf:devices:set-scheduler": (computerId, on, startWaiting) =>
       setDeviceScheduler(services, computerId, on, startWaiting === true, askingView()),
   };

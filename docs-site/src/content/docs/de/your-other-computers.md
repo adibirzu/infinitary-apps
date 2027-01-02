@@ -453,4 +453,11 @@ Solange das integrierte Tailscale aktiv ist, erscheint der Computer in deinem Ta
 
 Tailscale sieht nur, dass der Computer in deinem Tailnet online ist, und leitet verschlüsselte WireGuard-Pakete weiter, wenn keine direkte Verbindung möglich ist; deine Aufgaben, Nachrichten, Dateien und Schlüssel sieht es nie, und der Tailscale-Log-Upload ist beim Kompilieren entfernt.
 
+## Projekt-Speicherordner {#project-storage-folder}
+
+Jeder Arbeitscomputer legt Projektkopien (`repos/`, `worktrees/`, `worktree-pool/`, `worktree-seeds/` und `worktree-trash/`) standardmäßig in seinem lokalen App-Ordner ab.
+Um diese Kopien in einem anderen Ordner oder auf einem externen Laufwerk (etwa `/Volumes/ExternalNVME/infinitary`) abzulegen, öffne **Einstellungen → Geräte** in einem beliebigen Steuerfenster, wähle den Arbeitscomputer aus und drücke **Ordner ändern**.
+Kopplung (`home.json`), Anmeldungen (`accounts/`, `forges/`) und Sperren bleiben immer im lokalen App-Ordner.
+Ist ein konfiguriertes externes Laufwerk getrennt oder nicht erreichbar, lehnt der Arbeitscomputer neue Aufgabenstarts ab und überspringt `git worktree prune` sowie die Bereinigung, damit bestehende Worktree-Verknüpfungen erhalten bleiben, bis das Laufwerk wieder verbunden ist.
+
 Siehe auch [iPhone und iPad](/de/iphone-and-ipad/) und [Fehlerbehebung](/de/troubleshooting/).

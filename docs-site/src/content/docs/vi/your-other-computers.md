@@ -453,4 +453,11 @@ Khi Tailscale tích hợp đang bật, máy tính xuất hiện trong tailnet c�
 
 Tailscale chỉ thấy máy tính đang trực tuyến trên tailnet của bạn và chuyển tiếp các gói WireGuard đã mã hóa khi kết nối ngang hàng trực tiếp không thực hiện được; Tailscale không bao giờ thấy tác vụ, tin nhắn, tệp hay khóa của bạn, và tính năng tải nhật ký của Tailscale đã được biên dịch bỏ.
 
+## Thư mục lưu trữ dự án {#project-storage-folder}
+
+Mặc định, mỗi máy tính làm việc lưu bản sao dự án (`repos/`, `worktrees/`, `worktree-pool/`, `worktree-seeds/` và `worktree-trash/`) trong thư mục ứng dụng cục bộ.
+Để lưu các bản sao này ở thư mục khác hoặc ổ ngoài (ví dụ `/Volumes/ExternalNVME/infinitary`), hãy mở **Cài đặt → Thiết bị** từ bất kỳ cửa sổ điều khiển nào, chọn máy tính làm việc và nhấn **Đổi thư mục**.
+Ghép nối (`home.json`), đăng nhập (`accounts/`, `forges/`) và các tệp khóa luôn ở lại thư mục ứng dụng cục bộ.
+Khi ổ ngoài đã cấu hình bị tháo hoặc không có mặt, máy tính làm việc sẽ từ chối khởi chạy tác vụ mới và bỏ qua `git worktree prune` cũng như dọn dẹp để các liên kết worktree hiện có vẫn nguyên vẹn cho đến khi ổ được kết nối lại.
+
 Xem thêm [iPhone và iPad](/vi/iphone-and-ipad/) và [Khắc phục sự cố](/vi/troubleshooting/).

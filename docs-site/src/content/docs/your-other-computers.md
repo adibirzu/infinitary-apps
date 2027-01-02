@@ -453,4 +453,11 @@ While built-in Tailscale is on, the computer appears in your tailnet as `infinit
 
 Tailscale sees only that the computer is online on your tailnet and relays encrypted WireGuard packets when direct peer-to-peer cannot connect; it never sees your tasks, messages, files, or keys, and Tailscale log upload is compiled out.
 
+## Project storage folder
+
+Each work computer keeps project copies (`repos/`, `worktrees/`, `worktree-pool/`, `worktree-seeds/`, and `worktree-trash/`) in its local app folder by default.
+To keep those copies on another folder or an external drive (such as `/Volumes/ExternalNVME/infinitary`), open **Settings → Devices** from any controlling window, choose the work computer, and press **Change folder**.
+Pairing (`home.json`), sign-ins (`accounts/`, `forges/`), and locks always stay in the local app folder.
+When a configured external volume is unplugged or missing, the work computer refuses new task starts and skips `git worktree prune` and cleanup so existing worktree links stay intact until the drive is connected again.
+
 See also [iPhone and iPad](/iphone-and-ipad/) and [Troubleshooting](/troubleshooting/).

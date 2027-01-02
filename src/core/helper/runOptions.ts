@@ -222,6 +222,7 @@ export type StartHelperOptions = {
   conversations?: (options: {
     dataDir: string;
     tasks: PlacedTasks;
+    workStorage?: import("./workStorageRoot").WorkStorageRoot;
     placedClaudePolicy?: string;
     /** This computer's own session factories, each failed turn heard (`OrgTelemetry.factories`). */
     watchFactories?: (factories: Partial<SessionFactories>) => Partial<SessionFactories>;

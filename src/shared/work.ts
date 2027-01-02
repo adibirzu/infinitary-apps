@@ -58,6 +58,7 @@ import {
 } from "./workIdentity";
 import { secretWorkRequests } from "./workSecretRequests";
 import { staySchema } from "./workStay";
+import { WORK_STORAGE_SET_ORDER, workStorageOrders } from "./workStorageRoot";
 import { HANDOVER_FILE_NAME, workRequestsOfTools } from "./workTools";
 import { updateSaveOrders } from "./workUpdate";
 
@@ -1114,6 +1115,10 @@ const sourceFileFields = {
  * work (`takesWork`, src/shared/contractFeatures.ts).
  */
 export const workOrders = {
+  [WORK_STORAGE_SET_ORDER]: {
+    effect: "change",
+    ...workStorageOrders[WORK_STORAGE_SET_ORDER],
+  },
   [PLACEMENT_FACTS_ORDER]: {
     effect: "read",
     request: z.tuple([placementFactsRequestSchema]),

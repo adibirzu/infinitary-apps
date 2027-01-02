@@ -23989,6 +23989,12 @@
                 "windows"
               ]
             },
+            "storageRoot": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
+            },
             "user": {
               "type": "string",
               "minLength": 1,
@@ -24758,6 +24764,12 @@
                   "zone",
                   "windows"
                 ]
+              },
+              "storageRoot": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024,
+                "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
               },
               "user": {
                 "type": "string",
@@ -26012,6 +26024,12 @@
                   "zone",
                   "windows"
                 ]
+              },
+              "storageRoot": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024,
+                "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
               },
               "user": {
                 "type": "string",
@@ -27969,6 +27987,48 @@
         ]
       }
     },
+    "inf:devices:set-storage-root": {
+      "effect": "change",
+      "reach": "views",
+      "request": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024,
+                "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        ],
+        "items": false,
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "response": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      }
+    },
     "inf:devices:hours": {
       "effect": "read",
       "reach": "views",
@@ -28169,6 +28229,12 @@
                     "zone",
                     "windows"
                   ]
+                },
+                "storageRoot": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
                 },
                 "user": {
                   "type": "string",
@@ -30703,6 +30769,12 @@
               "windows"
             ]
           },
+          "storageRoot": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
+          },
           "user": {
             "type": "string",
             "minLength": 1,
@@ -31450,6 +31522,12 @@
               "windows"
             ]
           },
+          "storageRoot": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
+          },
           "user": {
             "type": "string",
             "minLength": 1,
@@ -32110,6 +32188,12 @@
               "zone",
               "windows"
             ]
+          },
+          "storageRoot": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
           },
           "user": {
             "type": "string",
@@ -33127,6 +33211,12 @@
                   "zone",
                   "windows"
                 ]
+              },
+              "storageRoot": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024,
+                "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
               },
               "user": {
                 "type": "string",
@@ -245098,6 +245188,12 @@
                 "windows"
               ]
             },
+            "storageRoot": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
+            },
             "user": {
               "type": "string",
               "minLength": 1,
@@ -251927,6 +252023,74 @@
     "since": "1.64.0",
     "seedSince": "3.1.0",
     "requests": {
+      "inf:working-copy:set-storage-root": {
+        "effect": "change",
+        "request": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "object",
+              "properties": {
+                "root": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024,
+                      "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "root"
+              ]
+            }
+          ],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "response": {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "const": true
+            },
+            "root": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "pattern": "^(?:\\/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\\0\\r\\n]+\\\\[^\\\\/\\0\\r\\n]+)[^\\0\\r\\n]*$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mounted": {
+              "type": "boolean"
+            },
+            "worktreesDir": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "ok",
+            "root",
+            "mounted",
+            "worktreesDir"
+          ],
+          "additionalProperties": false
+        }
+      },
       "inf:computer:placement": {
         "effect": "read",
         "request": {

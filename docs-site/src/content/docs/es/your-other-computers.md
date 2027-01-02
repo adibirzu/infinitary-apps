@@ -453,4 +453,11 @@ Mientras Tailscale integrado está activo, la computadora aparece en tu tailnet 
 
 Tailscale solo ve que la computadora está en línea en tu tailnet y retransmite paquetes WireGuard cifrados cuando no es posible la conexión directa; nunca ve tus tareas, mensajes, archivos ni claves, y el envío de registros de Tailscale está excluido en la compilación.
 
+## Carpeta de almacenamiento de proyectos {#project-storage-folder}
+
+Cada equipo de trabajo guarda de forma predeterminada las copias de proyectos (`repos/`, `worktrees/`, `worktree-pool/`, `worktree-seeds/` y `worktree-trash/`) en su carpeta local de la app.
+Para guardar esas copias en otra carpeta o en una unidad externa (como `/Volumes/ExternalNVME/infinitary`), abre **Ajustes → Dispositivos** desde cualquier ventana de control, elige el equipo de trabajo y pulsa **Cambiar carpeta**.
+El emparejamiento (`home.json`), los inicios de sesión (`accounts/`, `forges/`) y los bloqueos permanecen siempre en la carpeta local de la app.
+Cuando un volumen externo configurado está desconectado o ausente, el equipo de trabajo rechaza nuevos inicios de tareas y omite `git worktree prune` y la limpieza para que los enlaces de worktree existentes sigan intactos hasta reconectar la unidad.
+
 Consulta también [iPhone y iPad](/es/iphone-and-ipad/) y [Solución de problemas](/es/troubleshooting/).

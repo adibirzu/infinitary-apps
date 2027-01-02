@@ -464,4 +464,11 @@ Infinitary가 실행 중인 컴퓨터에 별도의 Tailscale 앱을 설치하지
 
 Tailscale은 그 컴퓨터가 테일넷에 온라인 상태라는 점과 직접 연결이 안 될 때 암호화된 WireGuard 패킷을 중계한다는 점만 알며, 작업·메시지·파일·키는 결코 볼 수 없고 Tailscale 로그 업로드도 빌드 시 제외되어 있습니다.
 
+## 프로젝트 저장 폴더 {#project-storage-folder}
+
+각 작업 컴퓨터는 기본적으로 프로젝트 사본(`repos/`, `worktrees/`, `worktree-pool/`, `worktree-seeds/`, `worktree-trash/`)을 로컬 앱 폴더에 보관합니다.
+다른 폴더나 외장 드라이브(예: `/Volumes/ExternalNVME/infinitary`)에 보관하려면 제어 창에서 **설정 → 기기**를 열고 작업 컴퓨터를 선택한 뒤 **폴더 변경**을 누르세요.
+페어링(`home.json`), 로그인(`accounts/`, `forges/`), 잠금 파일은 항상 로컬 앱 폴더에 남습니다.
+설정된 외장 볼륨이 분리되었거나 찾을 수 없으면 작업 컴퓨터는 새 작업 시작을 거부하고 `git worktree prune`과 정리를 건너뛰어 드라이브가 다시 연결될 때까지 기존 워크트리 링크를 보존합니다.
+
 [iPhone과 iPad](/ko/iphone-and-ipad/)와 [문제 해결](/ko/troubleshooting/)도 보세요.

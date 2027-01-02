@@ -115,6 +115,7 @@ import {
 import { windowAnswerSchema, windowAskSchema } from "../windowAsks";
 import { workHoursSchema } from "../workHours";
 import { workSetupReportSchema } from "../workSetup";
+import { workStorageRootSchema } from "../workStorageRoot";
 import { type ChannelDeclaration, okSchema } from "./common";
 
 /**
@@ -431,6 +432,16 @@ export const deviceChannels = {
     surface: "core",
     reach: "views",
     request: z.tuple([z.string().min(1).max(64), workHoursSchema.nullable()]),
+    response: okSchema,
+  },
+  // Where a work computer keeps its project copies (`repos/`, `worktrees/`,
+  // `worktree-pool/`, `worktree-seeds/`, `worktree-trash/`); null resets to
+  // its default `userData/work/` folder (docs/helper.md, "Project storage folder").
+  "inf:devices:set-storage-root": {
+    effect: "change",
+    surface: "core",
+    reach: "views",
+    request: z.tuple([z.string().min(1).max(64), workStorageRootSchema.nullable()]),
     response: okSchema,
   },
   // Every computer's hours for work the app places on its own: this

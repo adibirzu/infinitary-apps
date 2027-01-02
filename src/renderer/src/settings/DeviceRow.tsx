@@ -62,6 +62,7 @@ import { PressedButton, pendingWhile } from "./PressedButton";
 import { StandbyLine } from "./Standby";
 import { WhileItWorks } from "./WhileItWorks";
 import { WorkHoursLine } from "./WorkHoursLine";
+import { WorkStorageRootLine } from "./WorkStorageRootLine";
 
 /** One thing on a row that needs the captain: its sentence, and the one button that answers it. */
 type Notice = {
@@ -393,6 +394,14 @@ export function DeviceRow({
           device={label}
           hours={device.workHours}
           onSave={async (hours) => edits?.of(device.id).setHours(hours)}
+        />
+      )}
+      {works && (
+        <WorkStorageRootLine
+          computerId={device.id}
+          device={label}
+          storageRoot={device.storageRoot}
+          onSave={async (root) => edits?.of(device.id).setStorageRoot?.(root)}
         />
       )}
       <WhileItWorks

@@ -424,6 +424,10 @@ export function createApi(ipc: BridgeIpc, electron: BridgeElectron): FirstmateAp
         readableRequest("inf:devices:set-hours", () =>
           invoke("inf:devices:set-hours", target, hours),
         ),
+      setStorageRoot: (deviceId, root) =>
+        readableRequest("inf:devices:set-storage-root", () =>
+          invoke("inf:devices:set-storage-root", deviceId, root),
+        ),
       keep: (deviceId) =>
         readableRequest("inf:devices:keep", () => invoke("inf:devices:keep", deviceId)),
       updateLater: (deviceId) =>
