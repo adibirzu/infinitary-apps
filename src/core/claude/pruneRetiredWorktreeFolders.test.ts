@@ -511,6 +511,31 @@ describe("pruneRetiredWorktreeFolders", () => {
     }
   });
 
+  it("keeps folder when a sibling managed account folder is a symlink (fails closed)", async () => {
+    const fx = createEligibleFixture();
+    const realTarget = join(fx.root, "external-account");
+    mkdirSync(realTarget, { recursive: true });
+    symlinkSync(realTarget, join(fx.homeDir, ".claude-infinitary-linked"));
+
+    const result = await pruneRetiredWorktreeFolders(fx.options);
+    expect(result.pruned).toEqual([]);
+    expect(existsSync(fx.projectFolder)).toBe(true);
+  });
+
+  it("keeps folder when a project directory in another account is a symlink (fails closed)", async () => {
+    const fx = createEligibleFixture();
+    const otherAccount = join(fx.homeDir, ".claude-infinitary-acct2");
+    const otherProjects = join(otherAccount, "projects");
+    const realTarget = join(fx.root, "external-project");
+    mkdirSync(otherProjects, { recursive: true });
+    mkdirSync(realTarget, { recursive: true });
+    symlinkSync(realTarget, join(otherProjects, fx.encodedWorktree));
+
+    const result = await pruneRetiredWorktreeFolders(fx.options);
+    expect(result.pruned).toEqual([]);
+    expect(existsSync(fx.projectFolder)).toBe(true);
+  });
+
   it("pre-removal recheck catches a newer copy written in another account folder during the sweep", async () => {
     const fx = createEligibleFixture();
     const otherAccount = join(fx.homeDir, ".claude-infinitary-acct2");

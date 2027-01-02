@@ -137,11 +137,22 @@ export async function pruneRetiredWorktreeFolders(
   const kept: KeptFolder[] = [];
 
   const terminalFolder = options.terminalFolder();
-  const managedAccountFolders = await listManagedAccountFolders(terminalFolder);
+  const managed = await listManagedAccountFolders(terminalFolder);
+  if (!managed.ok) {
+    // i18n-exempt: internal diagnostic log line, never shown to a person
+    options.log?.(`retired Claude folder prune skipped: ${managed.reason}`);
+    return { pruned, kept };
+  }
+  const managedAccountFolders = managed.folders;
   if (managedAccountFolders.length === 0) return { pruned, kept };
 
-  const allClaudeFolders = await listAllClaudeFolders(terminalFolder);
-  const indexed = await indexClaudeSessions(allClaudeFolders);
+  const allFolders = await listAllClaudeFolders(terminalFolder);
+  if (!allFolders.ok) {
+    // i18n-exempt: internal diagnostic log line, never shown to a person
+    options.log?.(`retired Claude folder prune skipped: ${allFolders.reason}`);
+    return { pruned, kept };
+  }
+  const indexed = await indexClaudeSessions(allFolders.folders);
   if (!indexed.ok) {
     // i18n-exempt: internal diagnostic log line, never shown to a person
     options.log?.(`retired Claude folder prune skipped: ${indexed.reason}`);
@@ -382,7 +393,8 @@ async function evaluateAndPruneProjectFolder(input: {
   // account during this sweep is caught, and any unreadable projects directory
   // fails closed.
   const freshFolders = await listAllClaudeFolders(options.terminalFolder());
-  const freshIndex = await indexClaudeSessions(freshFolders);
+  if (!freshFolders.ok) return keep(taskId, "recheck-failed", freshFolders.reason);
+  const freshIndex = await indexClaudeSessions(freshFolders.folders);
   if (!freshIndex.ok) return keep(taskId, "recheck-failed", freshIndex.reason);
 
   for (const session of verifiedSessions) {
@@ -469,27 +481,45 @@ export class RetiredClaudeWorktreeFolders {
   }
 }
 
-async function listAllClaudeFolders(terminalFolder: string): Promise<string[]> {
-  return [terminalFolder, ...(await listManagedAccountFolders(terminalFolder))];
+type FolderListResult = { ok: true; folders: string[] } | { ok: false; reason: string };
+
+async function listAllClaudeFolders(terminalFolder: string): Promise<FolderListResult> {
+  const managed = await listManagedAccountFolders(terminalFolder);
+  if (!managed.ok) return managed;
+  try {
+    const stat = await lstat(terminalFolder);
+    if (stat.isSymbolicLink()) return { ok: false, reason: terminalFolder };
+  } catch (error) {
+    if (!isAbsentError(error)) return { ok: false, reason: terminalFolder };
+  }
+  return { ok: true, folders: [terminalFolder, ...managed.folders] };
 }
 
-async function listManagedAccountFolders(terminalFolder: string): Promise<string[]> {
+async function listManagedAccountFolders(terminalFolder: string): Promise<FolderListResult> {
   const parent = dirname(terminalFolder);
   let names: string[];
   try {
     names = (await readdir(parent)).sort();
-  } catch {
-    return [];
+  } catch (error) {
+    if (isAbsentError(error)) return { ok: true, folders: [] };
+    return { ok: false, reason: parent };
   }
   const folders: string[] = [];
   for (const name of names) {
     if (!name.startsWith(OWN_FOLDER_PREFIX)) continue;
     const full = join(parent, name);
-    const stat = await lstat(full).catch(() => null);
-    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) continue;
+    let stat: Awaited<ReturnType<typeof lstat>>;
+    try {
+      stat = await lstat(full);
+    } catch (error) {
+      if (isAbsentError(error)) continue;
+      return { ok: false, reason: full };
+    }
+    if (stat.isSymbolicLink()) return { ok: false, reason: full };
+    if (!stat.isDirectory()) continue;
     folders.push(full);
   }
-  return folders;
+  return { ok: true, folders };
 }
 
 type SessionIndexResult =
@@ -526,7 +556,8 @@ async function indexClaudeSessions(configDirs: readonly string[]): Promise<Sessi
         if (isAbsentError(error)) continue;
         return { ok: false, reason: dirPath };
       }
-      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
+      if (dirStat.isSymbolicLink()) return { ok: false, reason: dirPath };
+      if (!dirStat.isDirectory()) continue;
       let files: string[];
       try {
         files = await readdir(dirPath);
