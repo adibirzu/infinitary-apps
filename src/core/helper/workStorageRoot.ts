@@ -7,6 +7,7 @@ import {
   workStorageRootSchema,
 } from "@shared/workStorageRoot";
 import { z } from "zod";
+import { hostPlatform } from "../platform";
 
 /**
  * Modular work-computer project storage root (docs/helper/project-storage-folder.md;
@@ -85,13 +86,19 @@ export class WorkStorageUnmountedError extends Error {
 
 /**
  * Extracts the external volume mount point for known OS mount prefixes:
- * - macOS: `/Volumes/<volume>`
- * - Linux: `/mnt/<volume>`, `/media/<user>/<volume>`, `/run/media/<user>/<volume>`
- * Returns `null` for paths outside those volume prefixes.
+ * - macOS (`darwin`): `/Volumes/<volume>` (case-insensitive on darwin)
+ * - Linux/POSIX: `/mnt/<volume>`, `/media/<user>/<volume>`, `/run/media/<user>/<volume>`
+ * Collapses repeated slashes and `.` segments first (after callers reject `..` on
+ * the raw path). Returns `null` for paths outside those volume prefixes.
  */
-export function volumeMountPointOf(targetPath: string): string | null {
+export function volumeMountPointOf(
+  targetPath: string,
+  platform: NodeJS.Platform = hostPlatform(),
+): string | null {
   const normalized = normalizeStorageRoot(targetPath);
-  const macMatch = /^(\/Volumes\/[^/]+)(?:\/|$)/.exec(normalized);
+  const macPattern =
+    platform === "darwin" ? /^(\/Volumes\/[^/]+)(?:\/|$)/i : /^(\/Volumes\/[^/]+)(?:\/|$)/;
+  const macMatch = macPattern.exec(normalized);
   if (macMatch?.[1]) return macMatch[1];
   const mntMatch = /^(\/mnt\/[^/]+)(?:\/|$)/.exec(normalized);
   if (mntMatch?.[1]) return mntMatch[1];
@@ -212,19 +219,25 @@ export async function checkWorkStorageMount(
   options: {
     probe?: MountProbe;
     createSubdirIfVolumeMounted?: boolean;
+    platform?: NodeJS.Platform;
   } = {},
 ): Promise<MountCheckResult> {
   if (configuredRoot === null) {
     return { mounted: true, root: dataDir };
   }
   const probe = options.probe ?? DEFAULT_PROBE;
-  const root = normalizeStorageRoot(configuredRoot);
-  if (!isAbsolute(root) || !isAbsoluteStorageRoot(root)) {
+  const rawTrimmed = configuredRoot.trim();
+  if (!isAbsolute(rawTrimmed) || !isAbsoluteStorageRoot(rawTrimmed)) {
     // i18n-exempt: internal mount diagnostic reason
-    return { mounted: false, root, reason: "storage root is not a valid absolute path" };
+    return {
+      mounted: false,
+      root: rawTrimmed,
+      reason: "storage root is not a valid absolute path",
+    };
   }
+  const root = normalizeStorageRoot(rawTrimmed);
 
-  const mountPoint = volumeMountPointOf(root);
+  const mountPoint = volumeMountPointOf(root, options.platform);
   let volumeDev: number | null = null;
   if (mountPoint) {
     let mountStat: { isDirectory(): boolean; dev: number };

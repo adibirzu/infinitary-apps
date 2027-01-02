@@ -141,10 +141,47 @@ describe("workStorageRoot bounded checks", () => {
 
     expect(volumeMountPointOf("/Volumes/ExternalNVME/infinitary")).toBe("/Volumes/ExternalNVME");
     expect(volumeMountPointOf("/Volumes/ExternalNVME")).toBe("/Volumes/ExternalNVME");
+    expect(volumeMountPointOf("/volumes/ExternalNVME/sub", "darwin")).toBe("/volumes/ExternalNVME");
+    expect(volumeMountPointOf("/Volumes//ExternalNVME/sub", "darwin")).toBe(
+      "/Volumes/ExternalNVME",
+    );
+    expect(volumeMountPointOf("//Volumes/ExternalNVME/sub", "darwin")).toBe(
+      "/Volumes/ExternalNVME",
+    );
+    expect(volumeMountPointOf("/Volumes/./ExternalNVME/sub", "darwin")).toBe(
+      "/Volumes/ExternalNVME",
+    );
     expect(volumeMountPointOf("/mnt/nvme/work")).toBe("/mnt/nvme");
     expect(volumeMountPointOf("/media/sam/ssd/work")).toBe("/media/sam/ssd");
     expect(volumeMountPointOf("/run/media/sam/ssd/work")).toBe("/run/media/sam/ssd");
     expect(volumeMountPointOf("/Users/sam/custom-work")).toBeNull();
+
+    // All non-canonical /Volumes spellings still enforce the device check on darwin
+    for (const spelling of [
+      "/volumes/ExternalNVME/infinitary",
+      "/Volumes//ExternalNVME/infinitary",
+      "//Volumes/ExternalNVME/infinitary",
+      "/Volumes/./ExternalNVME/infinitary",
+    ]) {
+      // Stale boot-disk folder (same dev) MUST fail closed
+      const stale = await checkWorkStorageMount(dataDir, spelling, {
+        platform: "darwin",
+        probe: { stat: async () => ({ isDirectory: () => true, dev: 1 }) },
+      });
+      expect(stale.mounted, `stale boot-disk check for ${spelling}`).toBe(false);
+
+      // Genuinely mounted volume (distinct dev) MUST pass
+      const mounted = await checkWorkStorageMount(dataDir, spelling, {
+        platform: "darwin",
+        probe: {
+          stat: async (p) => {
+            if (p.toLowerCase() === "/volumes") return { isDirectory: () => true, dev: 1 };
+            return { isDirectory: () => true, dev: 2 };
+          },
+        },
+      });
+      expect(mounted.mounted, `mounted check for ${spelling}`).toBe(true);
+    }
 
     type StateCase = {
       name: string;

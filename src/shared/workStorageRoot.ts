@@ -34,10 +34,18 @@ export function isAbsoluteStorageRoot(value: string): boolean {
   return false;
 }
 
-/** Trims trailing path separators (except bare `/` or `C:\`) so one folder has one spelling. */
+/**
+ * Normalizes a storage root spelling without resolving `..` (which is rejected
+ * separately): for POSIX paths, collapses repeated slashes and `.` segments;
+ * trims trailing separators (except bare `/` or `C:\`).
+ */
 export function normalizeStorageRoot(value: string): string {
   const trimmed = value.trim();
-  if (trimmed === "/") return "/";
+  if (trimmed.startsWith("/")) {
+    const collapsed = trimmed.replace(/\/+/g, "/");
+    const parts = collapsed.split("/").filter((part) => part !== "" && part !== ".");
+    return parts.length === 0 ? "/" : `/${parts.join("/")}`;
+  }
   if (/^[A-Za-z]:[\\/]$/.test(trimmed)) return trimmed;
   return trimmed.replace(/[\\/]+$/, "");
 }
