@@ -254,15 +254,17 @@ and `src/core/orchestrator/commandWaits.test.ts` against every point of a comman
 The Claude client's own copies under `~/.claude/projects/` and the first mate's folders stay untouched.
 Crew sessions run with `settingSources: []`, so the client's 30-day retention sweep skips them (`docs/claude-client.md`).
 For Infinitary-managed `~/.claude-infinitary-*` account folders on both the first mate's computer and each computer that runs work,
-`RetiredClaudeWorktreeFolders` (`src/core/claude/pruneRetiredWorktreeFolders.ts`) removes a retired worktree's project folder at start-up,
+`RetiredClaudeWorktreeFolders` (`src/core/claude/pruneRetiredWorktreeFolders.ts`) removes a retired worktree's project folder — at start-up,
 once an hour,
-and when a task closes,
+and when a task closes on the first mate's computer,
+and at start-up and once an hour on a computer that runs work —
 failing closed unless all four conditions hold:
 the folder sits in an Infinitary-managed account folder and encodes a retired worktree path under `worktreesDir` that no longer exists and is neither live nor pooled;
-its task is closed with no open session;
+its task is closed with no open or closing session;
 every session JSONL matches the app's durable copy by size and SHA-256 right before removal with no newer copy in another Claude folder;
 and every file under `<sessionId>/subagents/` and `<sessionId>/tool-results/` is first copied beside the app's durable copy under `sessions/<sessionId>/` and verified by size and SHA-256.
-`src/core/tasks/closedTaskFiles.test.ts` holds the rule over a scratch userData.
+`src/core/claude/pruneRetiredWorktreeFolders.test.ts` and `src/core/claude/pruneRetiredWorktreeFolders.bounded.test.ts` hold this rule over scratch folders;
+`src/core/tasks/closedTaskFiles.test.ts` holds the closed-task leftover rule over a scratch userData.
 
 ## A resting task's files
 

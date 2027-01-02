@@ -6,11 +6,7 @@ import { placedTaskIdSchema } from "@shared/workIdentity";
 import { folderMounts } from "../folderMounts";
 import { lstat } from "../plainFs";
 import { removeUnlocking, renameUnlocking } from "../removePastRefusals";
-import {
-  claudeSessionFolders,
-  encodeClaudeProjectDir,
-  OWN_FOLDER_PREFIX,
-} from "./claudeTranscript";
+import { encodeClaudeProjectDir, OWN_FOLDER_PREFIX } from "./claudeTranscript";
 
 /**
  * Prunes retired worktree project folders under Infinitary-managed
@@ -144,8 +140,14 @@ export async function pruneRetiredWorktreeFolders(
   const managedAccountFolders = await listManagedAccountFolders(terminalFolder);
   if (managedAccountFolders.length === 0) return { pruned, kept };
 
-  const allClaudeFolders = claudeSessionFolders(terminalFolder);
-  const sessionIndex = await indexClaudeSessions(allClaudeFolders);
+  const allClaudeFolders = await listAllClaudeFolders(terminalFolder);
+  const indexed = await indexClaudeSessions(allClaudeFolders);
+  if (!indexed.ok) {
+    // i18n-exempt: internal diagnostic log line, never shown to a person
+    options.log?.(`retired Claude folder prune skipped: ${indexed.reason}`);
+    return { pruned, kept };
+  }
+  const sessionIndex = indexed.index;
 
   const worktreePrefixes = await encodedPrefixesOf(options.worktreesDir);
   const poolPrefixes = options.worktreePoolDir
@@ -375,6 +377,14 @@ async function evaluateAndPruneProjectFolder(input: {
     return keep(taskId, "recheck-failed");
   }
 
+  // Re-check across all Claude folders (including any newly created account
+  // folders) immediately before removal so a newer copy written in another
+  // account during this sweep is caught, and any unreadable projects directory
+  // fails closed.
+  const freshFolders = await listAllClaudeFolders(options.terminalFolder());
+  const freshIndex = await indexClaudeSessions(freshFolders);
+  if (!freshIndex.ok) return keep(taskId, "recheck-failed", freshIndex.reason);
+
   for (const session of verifiedSessions) {
     const ok = await filesMatchBySizeAndSha256(
       session.sourcePath,
@@ -383,6 +393,13 @@ async function evaluateAndPruneProjectFolder(input: {
       session.sha256,
     );
     if (!ok) return keep(taskId, "recheck-failed", session.sessionId);
+    const others = freshIndex.index.get(session.sessionId) ?? [];
+    for (const other of others) {
+      if (other.configDir === accountFolder) continue;
+      if (other.unreadable || other.mtimeMs > session.sourceMtimeMs) {
+        return keep(taskId, "recheck-failed", session.sessionId);
+      }
+    }
   }
 
   for (const sidecar of verifiedSidecars) {
@@ -418,7 +435,8 @@ async function evaluateAndPruneProjectFolder(input: {
 }
 
 /**
- * Coalescing owner for periodic and event-driven sweeps on both home and work computers.
+ * Coalescing owner for sweeps on both home (startup, hourly, and task close)
+ * and work computers (startup and hourly).
  */
 export class RetiredClaudeWorktreeFolders {
   private running: Promise<PruneRetiredWorktreeFoldersResult> | undefined;
@@ -451,6 +469,10 @@ export class RetiredClaudeWorktreeFolders {
   }
 }
 
+async function listAllClaudeFolders(terminalFolder: string): Promise<string[]> {
+  return [terminalFolder, ...(await listManagedAccountFolders(terminalFolder))];
+}
+
 async function listManagedAccountFolders(terminalFolder: string): Promise<string[]> {
   const parent = dirname(terminalFolder);
   let names: string[];
@@ -470,36 +492,59 @@ async function listManagedAccountFolders(terminalFolder: string): Promise<string
   return folders;
 }
 
+type SessionIndexResult =
+  | { ok: true; index: Map<string, IndexedSession[]> }
+  | { ok: false; reason: string };
+
 async function indexClaudeSessions(
   configDirs: readonly string[],
-): Promise<Map<string, IndexedSession[]>> {
+): Promise<SessionIndexResult> {
   const index = new Map<string, IndexedSession[]>();
   for (const configDir of new Set(configDirs)) {
     const projectsDir = join(configDir, "projects");
-    const projectsStat = await lstat(projectsDir).catch(() => null);
-    if (!projectsStat || projectsStat.isSymbolicLink() || !projectsStat.isDirectory()) continue;
+    let projectsStat: Awaited<ReturnType<typeof lstat>>;
+    try {
+      projectsStat = await lstat(projectsDir);
+    } catch (error) {
+      if (isAbsentError(error)) continue;
+      return { ok: false, reason: projectsDir };
+    }
+    if (projectsStat.isSymbolicLink() || !projectsStat.isDirectory()) {
+      return { ok: false, reason: projectsDir };
+    }
     let projectNames: string[];
     try {
       projectNames = await readdir(projectsDir);
-    } catch {
-      continue;
+    } catch (error) {
+      if (isAbsentError(error)) continue;
+      return { ok: false, reason: projectsDir };
     }
     for (const dir of projectNames) {
       const dirPath = join(projectsDir, dir);
-      const dirStat = await lstat(dirPath).catch(() => null);
-      if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
+      let dirStat: Awaited<ReturnType<typeof lstat>>;
+      try {
+        dirStat = await lstat(dirPath);
+      } catch (error) {
+        if (isAbsentError(error)) continue;
+        return { ok: false, reason: dirPath };
+      }
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
       let files: string[];
       try {
         files = await readdir(dirPath);
-      } catch {
-        continue;
+      } catch (error) {
+        if (isAbsentError(error)) continue;
+        return { ok: false, reason: dirPath };
       }
       for (const name of files) {
         if (!name.endsWith(".jsonl")) continue;
         const id = name.slice(0, -".jsonl".length);
         if (!SESSION_ID.test(id)) continue;
         const full = join(dirPath, name);
-        const stat = await lstat(full).catch(() => null);
+        const stat = await lstat(full).catch((error: NodeJS.ErrnoException) =>
+          isAbsentError(error) ? "absent" : null,
+        );
+        if (stat === "absent") continue;
         const entry: IndexedSession =
           !stat || stat.isSymbolicLink() || !stat.isFile()
             ? { configDir, path: full, mtimeMs: Number.POSITIVE_INFINITY, unreadable: true }
@@ -510,7 +555,12 @@ async function indexClaudeSessions(
       }
     }
   }
-  return index;
+  return { ok: true, index };
+}
+
+function isAbsentError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 type SidecarCopyOutcome =

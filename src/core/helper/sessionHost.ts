@@ -642,11 +642,28 @@ export class SessionHost {
     };
   }
 
+  /** Tasks whose session is closing until `session.closed()` settles (`hasOpenSession`). */
+  private readonly closing = new Map<string, number>();
+
+  private markClosing(task: string): () => void {
+    this.closing.set(task, (this.closing.get(task) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.closing.get(task) ?? 1) - 1;
+      if (next <= 0) this.closing.delete(task);
+      else this.closing.set(task, next);
+    };
+  }
+
   /**
-   * Whether `task` currently has an open, opening, or running session on
-   * this computer (`pruneRetiredWorktreeFolders`).
+   * Whether `task` currently has an open, opening, running, or closing session
+   * on this computer (`pruneRetiredWorktreeFolders`), staying true until
+   * `session.closed()` settles.
    */
   hasOpenSession(task: string): boolean {
+    if ((this.closing.get(task) ?? 0) > 0) return true;
     const held = this.held.get(task);
     if (!held) return false;
     return held.session !== null || held.opening !== null || held.state.running !== undefined;
@@ -690,6 +707,7 @@ export class SessionHost {
     // this stopped listening: the home hears that end from here.
     this.interruptContinuation(held);
     const session = held.session;
+    const doneClosing = session ? this.markClosing(held.task) : undefined;
     held.session = null;
     held.opened = undefined;
     held.renewal = undefined;
@@ -697,8 +715,12 @@ export class SessionHost {
     if (!session) return;
     this.jobEnds.clientEnded(held.task);
     this.tellWorking();
-    session.dispose();
-    await session.closed().catch(() => undefined);
+    try {
+      session.dispose();
+      await session.closed().catch(() => undefined);
+    } finally {
+      doneClosing?.();
+    }
     held.releasePersonal?.();
     held.releasePersonal = undefined;
   }
@@ -880,6 +902,7 @@ export class SessionHost {
     held.state = { ...held.state, closed: true };
     this.outbox.writeOut(held);
     const session = held.session;
+    const doneClosing = session ? this.markClosing(held.task) : undefined;
     held.session = null;
     this.options.killJobs?.(held.task);
     // Its client's background tasks end with it, and nobody waits on them.
@@ -890,8 +913,12 @@ export class SessionHost {
     this.options.commands?.close(held.task);
     this.secrets.forget(held.task);
     if (session) {
-      session.dispose();
-      await session.closed();
+      try {
+        session.dispose();
+        await session.closed();
+      } finally {
+        doneClosing?.();
+      }
     }
     held.releasePersonal?.();
     held.releasePersonal = undefined;

@@ -11,6 +11,7 @@ import { keepTurn, refusedWrite } from "./unsavedWrites";
 
 type SessionCalls = {
   releaseSession(runtime: TaskRuntime, ended?: boolean): void;
+  markClosing(taskId: string): () => void;
 };
 
 /**
@@ -334,6 +335,9 @@ export class CrewStops {
 
   private closeFinished(task: TaskRuntime, status: "cancelled" | "failed", error?: string): void {
     if (this.core.tasks.get(task.id) !== task) return;
+    // Keep `hasOpenSession` true across the synchronous close record write
+    // until `letGo` hands off to `releaseSession`'s `session.closed()` hold.
+    const doneClosing = this.calls.markClosing(task.id);
     // A record another close already ended keeps its own reason; the turn's
     // end must not relabel it. Either way nothing queued about the task
     // survives.
@@ -356,13 +360,16 @@ export class CrewStops {
     } catch (caught) {
       if (refusedWrite(caught)) {
         this.core.tasks.set(task.id, task);
+        doneClosing();
         this.closeLater(task, caught, () => this.closeFinished(task, status, error));
         return;
       }
       this.letGo(task);
+      doneClosing();
       throw caught;
     }
     this.letGo(task);
+    doneClosing();
   }
 
   private letGo(task: TaskRuntime): void {

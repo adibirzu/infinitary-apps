@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,9 +16,14 @@ import { fencedAnswer, GOOGLE_DATA_FENCE } from "@shared/outsideData";
 import { X_DATA_FENCE } from "@shared/x";
 import { afterEach, describe, expect, it } from "vitest";
 import { PlacedTasks } from "../helper/placedTasks";
+import { SessionHost } from "../helper/sessionHost";
 import { livePlaceOf, placeFiles } from "../integrations/livePlaces";
 import { dueAmong, dueRule, rewrite } from "../integrations/outsideDataFiles";
+import type { CrewCore } from "../orchestrator/crewCore";
+import type { TaskRuntime } from "../orchestrator/crewRuntime";
+import { CrewSessions } from "../orchestrator/crewSessions";
 import { appPathsFor, crewmateSessionsDir } from "../paths";
+import type { ModelSession, SessionFactory } from "../session/session";
 import { encodeClaudeProjectDir } from "./claudeTranscript";
 import {
   type PruneRetiredWorktreeFoldersOptions,
@@ -486,5 +492,212 @@ describe("pruneRetiredWorktreeFolders", () => {
       ),
     ).toBe(true);
     expect(existsSync(openProject)).toBe(true);
+  });
+
+  it("keeps folder when another managed account's projects/ directory cannot be read (fails closed)", async () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    const fx = createEligibleFixture();
+    const otherAccount = join(fx.homeDir, ".claude-infinitary-unreadable");
+    const otherProjects = join(otherAccount, "projects");
+    mkdirSync(otherProjects, { recursive: true });
+    chmodSync(otherProjects, 0o000);
+    try {
+      const result = await pruneRetiredWorktreeFolders(fx.options);
+      expect(result.pruned).toEqual([]);
+      expect(existsSync(fx.projectFolder)).toBe(true);
+    } finally {
+      chmodSync(otherProjects, 0o700);
+    }
+  });
+
+  it("pre-removal recheck catches a newer copy written in another account folder during the sweep", async () => {
+    const fx = createEligibleFixture();
+    const otherAccount = join(fx.homeDir, ".claude-infinitary-acct2");
+    const otherProject = join(otherAccount, "projects", fx.encodedWorktree);
+    let checks = 0;
+
+    const result = await pruneRetiredWorktreeFolders({
+      ...fx.options,
+      hasOpenSession: () => {
+        checks += 1;
+        // On the second call (pre-removal recheck), simulate a newer copy appearing in another account.
+        if (checks === 2) {
+          mkdirSync(otherProject, { recursive: true });
+          const newerPath = join(otherProject, `${fx.sessionId}.jsonl`);
+          writeFileSync(newerPath, `${fx.sessionContent}{"type":"assistant","uuid":"late"}\n`);
+          const future = new Date(Date.now() + 60_000);
+          utimesSync(newerPath, future, future);
+        }
+        return false;
+      },
+    });
+
+    expect(result.pruned).toEqual([]);
+    expect(result.kept[0]?.reason).toBe("recheck-failed");
+    expect(existsSync(fx.projectFolder)).toBe(true);
+  });
+
+  it("CrewSessions.hasOpenSession stays true until session.closed() settles, blocking close-window prune", async () => {
+    const fx = createEligibleFixture();
+    let resolveClosed!: () => void;
+    const closedPromise = new Promise<void>((resolve) => {
+      resolveClosed = resolve;
+    });
+    const fakeSession = {
+      isStreaming: () => false,
+      subscribe: () => () => {},
+      dispose: () => {},
+      closed: () => closedPromise,
+    } as unknown as ModelSession;
+
+    const tasksMap = new Map<string, TaskRuntime>();
+    const runtime = {
+      id: fx.taskId,
+      session: fakeSession,
+      turn: { closing: true },
+    } as unknown as TaskRuntime;
+    tasksMap.set(fx.taskId, runtime);
+
+    const sessions = new CrewSessions({
+      tasks: tasksMap,
+      moves: { isMoving: () => false },
+      turns: { turnOver: () => {} },
+      jobEnds: { clientEnding: () => false, clientClosed: () => {}, clientEnded: () => {} },
+      updates: { savedHere: () => false },
+      unsaved: { attempt: (_id: string, _what: string, fn: () => void) => fn() },
+    } as unknown as CrewCore);
+
+    // Release session and remove runtime from map before session.closed() settles (the close hole).
+    sessions.releaseSession(runtime, true);
+    tasksMap.delete(fx.taskId);
+
+    const owner = new RetiredClaudeWorktreeFolders({
+      ...fx.options,
+      hasOpenSession: (id) => sessions.hasOpenSession(id),
+    });
+
+    expect(sessions.hasOpenSession(fx.taskId)).toBe(true);
+    const duringClose = await owner.sweep();
+    expect(duringClose.pruned).toEqual([]);
+    expect(duringClose.kept[0]?.reason).toBe("session-open");
+    expect(existsSync(fx.projectFolder)).toBe(true);
+
+    resolveClosed();
+    await closedPromise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(sessions.hasOpenSession(fx.taskId)).toBe(false);
+    const afterClose = await owner.sweep();
+    expect(afterClose.pruned).toHaveLength(1);
+    expect(existsSync(fx.projectFolder)).toBe(false);
+  });
+
+  it("SessionHost.hasOpenSession stays true during closeTask until session.closed() settles", async () => {
+    const root = makeSandbox();
+    const homeDir = join(root, "home");
+    const terminalFolder = join(homeDir, ".claude");
+    const accountFolder = join(homeDir, ".claude-infinitary-workclose");
+    const workDataDir = join(root, "work");
+    const worktreesDir = join(workDataDir, "worktrees");
+    mkdirSync(terminalFolder, { recursive: true });
+    mkdirSync(worktreesDir, { recursive: true });
+
+    const placedTasks = new PlacedTasks(workDataDir, worktreesDir);
+    const taskId = "w9999999";
+    const sessionId = "cccccccc-dddd-eeee-ffff-111111111111";
+    const jsonl = '{"type":"user","uuid":"u1","message":{"content":"closing remote"}}\n';
+
+    let resolveClosed!: () => void;
+    let disposeCalled!: () => void;
+    const closedPromise = new Promise<void>((resolve) => {
+      resolveClosed = resolve;
+    });
+    const disposeSeen = new Promise<void>((resolve) => {
+      disposeCalled = resolve;
+    });
+
+    const fakeSession = {
+      id: sessionId,
+      isStreaming: () => false,
+      subscribe: () => () => {},
+      dispose: () => {
+        disposeCalled();
+      },
+      closed: () => closedPromise,
+      resume: () => ({ backend: "claude" as const, token: sessionId }),
+      recordPath: async () => null,
+      controlProfile: { failureSignals: "typed" as const },
+    } as unknown as ModelSession;
+
+    const factory: SessionFactory = {
+      backend: "claude",
+      open: async () => fakeSession,
+    };
+
+    const host = new SessionHost({
+      tasks: placedTasks,
+      factories: { claude: factory },
+      bind: async () => ({ backend: "claude", accountId: "test-account" }),
+      ask: async () => ({}),
+      log: () => {},
+    });
+
+    try {
+      await host.answer("inf:session:open", [
+        {
+          orderId: "open-1",
+          task: taskId,
+          spec: {
+            binding: { backend: "claude" },
+            thinking: { level: "off" },
+            tools: [],
+            appCommandTool: true,
+            instructions: "test",
+          },
+        },
+      ]);
+
+      writeFileSync(join(placedTasks.folders(taskId).sessions, `${sessionId}.jsonl`), jsonl);
+      const projectFolder = join(
+        accountFolder,
+        "projects",
+        encodeClaudeProjectDir(join(worktreesDir, taskId)),
+      );
+      mkdirSync(projectFolder, { recursive: true });
+      writeFileSync(join(projectFolder, `${sessionId}.jsonl`), jsonl);
+
+      const owner = new RetiredClaudeWorktreeFolders({
+        terminalFolder: () => terminalFolder,
+        worktreesDir,
+        worktreePoolDir: join(workDataDir, "worktree-pool"),
+        liveWorktreeDirs: () => [],
+        isTaskClosed: (id) => placedTasks.has(id) && placedTasks.state(id).closed,
+        hasOpenSession: (id) => host.hasOpenSession(id),
+        taskSessionsDir: (id) => placedTasks.folders(id).sessions,
+        trashDir: join(workDataDir, "worktree-trash"),
+      });
+
+      // Start close; it writes closed=true and nulls held.session before awaiting session.closed().
+      const closing = host.answer("inf:session:close", [{ orderId: "close-1", task: taskId }]);
+      await disposeSeen;
+
+      expect(placedTasks.state(taskId).closed).toBe(true);
+      expect(host.hasOpenSession(taskId)).toBe(true);
+      const duringClose = await owner.sweep();
+      expect(duringClose.pruned).toEqual([]);
+      expect(duringClose.kept[0]?.reason).toBe("session-open");
+      expect(existsSync(projectFolder)).toBe(true);
+
+      // Once session.closed() settles, hasOpenSession becomes false and the next sweep prunes.
+      resolveClosed();
+      await closing;
+      expect(host.hasOpenSession(taskId)).toBe(false);
+      const afterClose = await owner.sweep();
+      expect(afterClose.pruned).toHaveLength(1);
+      expect(existsSync(projectFolder)).toBe(false);
+    } finally {
+      resolveClosed();
+      await host.close();
+    }
   });
 });

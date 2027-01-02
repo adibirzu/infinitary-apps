@@ -144,6 +144,8 @@ export class CrewSessions {
   private crewmateSeq = 0;
   /** Sessions let go of mid-turn, each until it is gone (`releaseSession`). */
   private readonly releasing = new Set<Promise<void>>();
+  /** Tasks whose session is closing until `session.closed()` settles (`hasOpenSession`). */
+  private readonly closing = new Map<string, number>();
   /**
    * What a reopened conversation writes once it is accepted (`carryRestart`):
    * its record, a renewal and a restart wake, never written for one let go.
@@ -1482,6 +1484,22 @@ export class CrewSessions {
     );
   }
 
+  /**
+   * Marks `taskId` as having a closing session until the returned callback runs
+   * (idempotent), keeping `hasOpenSession(taskId)` true while a client exits.
+   */
+  markClosing(taskId: string): () => void {
+    this.closing.set(taskId, (this.closing.get(taskId) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.closing.get(taskId) ?? 1) - 1;
+      if (next <= 0) this.closing.delete(taskId);
+      else this.closing.set(taskId, next);
+    };
+  }
+
   /** The session goes; a turn it is still settling is owed to the usage ledger (`releaseSession`). */
   private disposeSession(
     runtime: TaskRuntime,
@@ -1490,6 +1508,13 @@ export class CrewSessions {
     moving?: "move" | "told",
   ): Promise<void> | undefined {
     const session = runtime.session;
+    const doneClosing = session ? this.markClosing(runtime.id) : undefined;
+    if (session && doneClosing) {
+      void session
+        .closed()
+        .catch(() => {})
+        .finally(doneClosing);
+    }
     const hears = moving === "told" && session !== undefined && !runtime.turn.closing;
     let gone: Promise<void> | undefined;
     // A copy replaced by an update waits for every client to be gone, so
@@ -1542,11 +1567,17 @@ export class CrewSessions {
   }
 
   /**
-   * Whether the task currently has an open, opening, or moving session on
-   * this computer (`pruneRetiredWorktreeFolders`).
+   * Whether the task currently has an open, opening, moving, or closing
+   * session on this computer (`pruneRetiredWorktreeFolders`), staying true
+   * until `session.closed()` settles.
    */
   hasOpenSession(taskId: string): boolean {
-    return this.core.tasks.has(taskId) || this.core.moves.isMoving(taskId);
+    return (
+      this.core.tasks.has(taskId) ||
+      this.core.moves.isMoving(taskId) ||
+      this.resuming.has(taskId) ||
+      (this.closing.get(taskId) ?? 0) > 0
+    );
   }
 
   /**
