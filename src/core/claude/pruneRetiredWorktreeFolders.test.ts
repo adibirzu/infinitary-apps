@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { fencedAnswer, GOOGLE_DATA_FENCE } from "@shared/outsideData";
 import { X_DATA_FENCE } from "@shared/x";
 import { afterEach, describe, expect, it } from "vitest";
+import { fakeSession } from "../../../tests/helpers/fakeSession";
 import { PlacedTasks } from "../helper/placedTasks";
 import { SessionHost } from "../helper/sessionHost";
 import { livePlaceOf, placeFiles } from "../integrations/livePlaces";
@@ -616,23 +617,22 @@ describe("pruneRetiredWorktreeFolders", () => {
       disposeCalled = resolve;
     });
 
-    const fakeSession = {
-      id: sessionId,
-      isStreaming: () => false,
-      subscribe: () => () => {},
+    const baseSession = fakeSession({
+      sessionId,
+      resume: { backend: "claude", token: sessionId },
+    });
+    const controlledSession: ModelSession = {
+      ...baseSession,
       dispose: () => {
         disposeCalled();
       },
       closed: () => closedPromise,
-      resume: () => ({ backend: "claude" as const, token: sessionId }),
-      recordPath: async () => null,
-      controlProfile: { failureSignals: "typed" as const },
-    } as unknown as ModelSession;
+    };
 
     const factory: SessionFactory = {
       backend: "claude",
-      controlProfile: fakeSession.controlProfile,
-      open: async () => fakeSession,
+      controlProfile: baseSession.controlProfile,
+      open: async () => controlledSession,
     };
 
     const host = new SessionHost({
