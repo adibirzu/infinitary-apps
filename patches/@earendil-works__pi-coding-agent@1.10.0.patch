@@ -124,10 +124,10 @@ index e10d046adfa26f0bfe696bebe409565a5fa3523a..b551a5e170321e310ffb9eade6a257f4
      }
      registerProvider(providerId, config) {
 diff --git a/dist/core/session-manager.d.ts b/dist/core/session-manager.d.ts
-index 36dd4d1f6dbf758f241c0a95d676c4418be7e9ab..8071b7f122c678a538f74431c7d65303a524eceb 100644
+index 36dd4d1f6dbf758f241c0a95d676c4418be7e9ab..49df996f7150423f63f462b62a5eded332028818 100644
 --- a/dist/core/session-manager.d.ts
 +++ b/dist/core/session-manager.d.ts	
-@@ -215,6 +215,29 @@ export declare function findMostRecentSession(sessionDir: string, cwd?: string):
+@@ -215,6 +215,40 @@ export declare function findMostRecentSession(sessionDir: string, cwd?: string):
  export type SessionListProgress = (loaded: number, total: number, 
  /** Sessions loaded so far, sorted by activity. Present on periodic updates. */
  partialSessions?: readonly SessionInfo[]) => void;
@@ -140,15 +140,26 @@ index 36dd4d1f6dbf758f241c0a95d676c4418be7e9ab..8071b7f122c678a538f74431c7d65303
 +}
 +/** Hears of each entry once its session file holds it, loaded or appended. */
 +export declare function onSavedEntry(listener: ((saved: SavedEntry) => void) | undefined): void;
-+/** Adds `text` to the end of `file`, a new file when `first`; `wait` holds the caller until `settled` was called. */
++/** What a refused write left in `file`, still to be taken back: all of it when `first`, else what follows `offset`. */
++export type RefusedUndo = {
++    file: string;
++    first: boolean;
++    offset: number;
++};
++/**
++ * Takes back `undo`, then adds `text` to the end of `file`, a new file when `first`. An outcome's `undo` is what the
++ * disk refused to take back, for the next save. `wait` holds the caller until `settled` was called.
++ */
 +export type MessageSaver = (save: {
 +    file: string;
 +    text: string;
 +    first: boolean;
++    undo?: RefusedUndo;
 +}, settled: (outcome: {
 +    offset: number;
 +} | {
 +    error: Error;
++    undo?: RefusedUndo;
 +}) => void) => {
 +    wait(): void;
 +};
@@ -157,7 +168,7 @@ index 36dd4d1f6dbf758f241c0a95d676c4418be7e9ab..8071b7f122c678a538f74431c7d65303
  /**
   * Manages conversation sessions as append-only trees stored in JSONL files.
   *
-@@ -269,6 +292,8 @@ export declare class SessionManager {
+@@ -269,6 +303,8 @@ export declare class SessionManager {
       */
      private _hasConversation;
      _persist(entry: SessionEntry): void;
@@ -166,7 +177,7 @@ index 36dd4d1f6dbf758f241c0a95d676c4418be7e9ab..8071b7f122c678a538f74431c7d65303
      private _appendEntry;
      /** Append a message as child of current leaf, then advance leaf. Returns entry id.
       * Does not allow writing CompactionSummaryMessage and BranchSummaryMessage directly.
-@@ -276,7 +301,7 @@ export declare class SessionManager {
+@@ -276,7 +312,7 @@ export declare class SessionManager {
       * so it is easier to find them.
       * These need to be appended via appendCompaction() and appendBranchSummary() methods.
       */
@@ -176,10 +187,18 @@ index 36dd4d1f6dbf758f241c0a95d676c4418be7e9ab..8071b7f122c678a538f74431c7d65303
      appendThinkingLevelChange(thinkingLevel: string): string;
      /** Append a model change as child of current leaf, then advance leaf. Returns entry id. */
 diff --git a/dist/core/session-manager.js b/dist/core/session-manager.js
-index af9485d5f5c231c3e685695e58bfbef852b8bb66..6309433161160800c80e53e7c35b575d01723d27 100644
+index af9485d5f5c231c3e685695e58bfbef852b8bb66..7d7e86d3461831ba8c0e06158b8a01e76e13dc8f 100644
 --- a/dist/core/session-manager.js
 +++ b/dist/core/session-manager.js	
-@@ -313,6 +313,27 @@ class SessionHeaderScanLimitError extends Error {
+@@ -1,6 +1,6 @@
+ import { getCurrentSystemMessage, uuidv7, } from "@earendil-works/pi-ai";
+ import { randomUUID } from "crypto";
+-import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync, } from "fs";
++import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, truncateSync, writeFileSync, } from "fs";
+ import { readdir, stat } from "fs/promises";
+ import { basename, dirname, join } from "path";
+ import { createInterface } from "readline";
+@@ -313,6 +313,30 @@ class SessionHeaderScanLimitError extends Error {
          this.name = "SessionHeaderScanLimitError";
      }
  }
@@ -196,8 +215,11 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..6309433161160800c80e53e7c35b575d
 +let messageSaver;
 +/**
 + * Saves a running turn's messages somewhere that may wait on the disk while this thread goes on. `saver` is given
-+ * `{ file, text, first }`, adds `text` to the end of `file` - a new file when `first` - and calls `settled` once, after
-+ * it returned, with the byte the text starts at as `{ offset }`, or with `{ error }` when the file does not hold it.
++ * `{ file, text, first, undo }`, adds `text` to the end of `file` - a new file when `first` - and calls `settled` once,
++ * after it returned, with the byte the text starts at as `{ offset }`, or with `{ error }` when the file does not hold it.
++ * `undo` is what an earlier refused write left in its file, `{ file, first, offset }`: the saver takes it back before it
++ * writes, a new file whole and any other down to `offset`. What it cannot take back, of that or of its own refused
++ * write, goes with the error as `{ error, undo }` and comes with the next save.
 + * It returns `{ wait() }`, which holds the caller until `settled` was called.
 + * The turn waits for each of its messages; every other entry is saved in place, as all are without a saver.
 + */
@@ -207,7 +229,7 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..6309433161160800c80e53e7c35b575d
  function parseSessionEntryLine(line) {
      if (!line.trim())
          return null;
-@@ -330,33 +351,42 @@ export function loadEntriesFromFile(filePath) {
+@@ -330,33 +354,42 @@ export function loadEntriesFromFile(filePath) {
      if (!existsSync(resolvedFilePath))
          return [];
      const entries = [];
@@ -266,7 +288,7 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..6309433161160800c80e53e7c35b575d
      }
      finally {
          closeSync(fd);
-@@ -368,7 +398,7 @@ export function loadEntriesFromFile(filePath) {
+@@ -368,7 +401,7 @@ export function loadEntriesFromFile(filePath) {
      if (header.type !== "session" || typeof header.id !== "string") {
          return [];
      }
@@ -275,41 +297,92 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..6309433161160800c80e53e7c35b575d
          appendFileSync(resolvedFilePath, "\n");
      return entries;
  }
-@@ -651,6 +681,8 @@ export class SessionManager {
+@@ -651,6 +684,10 @@ export class SessionManager {
      cwd;
      persist;
      flushed = false;
++    /** What a refused write left in its file, `{ file, first, offset }`, while the disk refuses to take that back too. */
++    undoRefused;
 +    /** The message being saved aside: its promise, and a wait that holds the caller for it. */
 +    _saving;
      fileEntries = [];
      byId = new Map();
      labelsById = new Map();
-@@ -829,8 +861,12 @@ export class SessionManager {
+@@ -823,39 +860,136 @@ export class SessionManager {
+     _persist(entry) {
+         if (!this.persist || !this.sessionFile)
+             return;
++        this._undoRefused();
+         if (!this.flushed) {
+             if (!this._hasConversation())
+                 return;
              mkdirSync(dirname(this.sessionFile), { recursive: true });
-             const fd = openSync(this.sessionFile, "wx");
-             try {
-+                let offset = 0;
-                 for (const e of this.fileEntries) {
+-            const fd = openSync(this.sessionFile, "wx");
+-            try {
+-                for (const e of this.fileEntries) {
 -                    writeFileSync(fd, `${JSON.stringify(e)}\n`);
-+                    const line = `${JSON.stringify(e)}\n`;
-+                    writeFileSync(fd, line);
-+                    savedEntryListener?.({ entry: e, file: this.sessionFile, line, offset });
-+                    offset += Buffer.byteLength(line);
++            const file = this.sessionFile;
++            const fd = openSync(file, "wx");
++            const saved = [];
++            this._writeWhole(() => {
++                try {
++                    let offset = 0;
++                    for (const e of this.fileEntries) {
++                        const line = `${JSON.stringify(e)}\n`;
++                        writeFileSync(fd, line);
++                        saved.push({ entry: e, file, line, offset });
++                        offset += Buffer.byteLength(line);
++                    }
                  }
-             }
-             finally {
-@@ -839,23 +875,79 @@ export class SessionManager {
+-            }
+-            finally {
+-                closeSync(fd);
+-            }
++                finally {
++                    closeSync(fd);
++                }
++            }, { file, first: true, offset: 0 });
              this.flushed = true;
++            // Only now: a listener may leave parts of an entry in the file, which a refused line takes away again.
++            for (const one of saved)
++                savedEntryListener?.(one);
          }
          else {
 -            appendFileSync(this.sessionFile, `${JSON.stringify(entry)}\n`);
++            const file = this.sessionFile;
 +            const line = `${JSON.stringify(entry)}\n`;
-+            const offset = existsSync(this.sessionFile) ? statSync(this.sessionFile).size : 0;
-+            appendFileSync(this.sessionFile, line);
-+            savedEntryListener?.({ entry, file: this.sessionFile, line, offset });
++            const offset = existsSync(file) ? statSync(file).size : 0;
++            this._writeWhole(() => appendFileSync(file, line), { file, first: false, offset });
++            savedEntryListener?.({ entry, file, line, offset });
++        }
++    }
++    /**
++     * A full disk can take part of a write before it refuses it. A new file left behind would refuse the next
++     * try as already there, and half a line would swallow the line after it and cut off the history before it.
++     */
++    _writeWhole(write, undo) {
++        try {
++            write();
          }
-     }
--    _appendEntry(entry) {
++        catch (error) {
++            this.undoRefused = undo;
++            try {
++                this._undoRefused();
++            }
++            catch {
++                // The next write tries it again first; the caller hears why this one was refused.
++            }
++            throw error;
++        }
++    }
++    _undoRefused() {
++        const undo = this.undoRefused;
++        if (undo?.first)
++            rmSync(undo.file, { force: true });
++        else if (undo && existsSync(undo.file))
++            truncateSync(undo.file, undo.offset);
++        this.undoRefused = undefined;
++    }
 +    /** Hands `entry` to the message saver; `whenSaved` answers for it until the file holds it. */
 +    _persistAside(entry, takeBack) {
 +        if (!this.persist || !this.sessionFile || (!this.flushed && !this._hasConversation()))
@@ -323,8 +396,9 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..6309433161160800c80e53e7c35b575d
 +            resolve = done;
 +            reject = failed;
 +        });
-+        const { wait } = messageSaver({ file, text: lines.map(({ line }) => line).join(""), first }, (outcome) => {
++        const { wait } = messageSaver({ file, text: lines.map(({ line }) => line).join(""), first, undo: this.undoRefused }, (outcome) => {
 +            this._saving = undefined;
++            this.undoRefused = outcome.undo;
 +            try {
 +                if (outcome.error)
 +                    throw outcome.error;
@@ -347,7 +421,8 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..6309433161160800c80e53e7c35b575d
 +    /** Settles with the save of a message appended `aside`; undefined when the file holds every message. */
 +    whenSaved() {
 +        return this._saving?.saved;
-+    }
+     }
+-    _appendEntry(entry) {
 +    _appendEntry(entry, aside = false) {
 +        if (this._saving) {
 +            this._saving.wait();
@@ -386,7 +461,7 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..6309433161160800c80e53e7c35b575d
              throw error;
          }
      }
-@@ -864,8 +956,9 @@ export class SessionManager {
+@@ -864,8 +998,9 @@ export class SessionManager {
       * Reason: we want these to be top-level entries in the session, not message session entries,
       * so it is easier to find them.
       * These need to be appended via appendCompaction() and appendBranchSummary() methods.
@@ -397,7 +472,7 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..6309433161160800c80e53e7c35b575d
          const entry = {
              type: "message",
              id: generateId(this.byId),
-@@ -873,7 +966,7 @@ export class SessionManager {
+@@ -873,7 +1008,7 @@ export class SessionManager {
              timestamp: new Date().toISOString(),
              message,
          };

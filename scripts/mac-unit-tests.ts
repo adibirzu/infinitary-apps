@@ -78,6 +78,8 @@ export const MAC_UNIT_FILES = [
   "src/core/placed/loadLine.integration.test.ts",
   // The heavy-run wrapper's fork, whose group race only macOS has, under its own bash 3.2.
   "src/core/placed/loadWrapper.integration.test.ts",
+  // A hook's line in every form through the Mac's own sh, bash 3.2.
+  "src/core/hooks/hookLine.bounded.test.ts",
   // A waiting run the system refuses a process: bash 3.2 ends at once, where Linux's tries again first.
   "src/core/placed/loadRefusedStart.integration.test.ts",
   // The disk floor reads native descriptors and process stops.
@@ -89,6 +91,8 @@ export const MAC_UNIT_FILES = [
   "src/core/placed/diskWatch.integration.test.ts",
   // The bytes a file alone holds, which only APFS answers for a clone (getattrlistbulk).
   "src/core/placed/ownSpace.integration.test.ts",
+  // The Mac's own lsof, whose reading keeps only the sets its caller reads within its bound.
+  "src/core/placed/openFiles.integration.test.ts",
   // The cleanup looks' process reads on a Mac: BSD ps, whose comm column shows a
   // program's own name, lsof's working folder, vmmap and footprint.
   "src/core/runbooks/cleanupProcessReads.integration.test.ts",

@@ -81,7 +81,7 @@ extension PhoneCardPane {
         }
         let id = action["id"].text
         let label = card.label(of: action) ?? PhoneMessages.phoneCardsChooseFallback()
-        let flyDirection = PhoneSwipeDecision.tapDirection(for: action, on: card)
+        let flyDirection = PhoneSwipeDecision.tapDirection(for: action, on: drawnCard)
         let version = PhoneSwipeCardVersion(card)
         perform {
             pending = id
@@ -357,10 +357,11 @@ extension PhoneCardPane {
                 showsBack: showsBack,
                 requiredUnanswered: unanswered,
                 carryHolds: carry.holds,
-                isSecretsApproval: !card.isPast && secrets?.use(card: card.id) != nil,
+                isSecretsApproval: PhoneSecrets.asksUse(card),
                 unsentAnswers: sendsAnswers
             )
         }
+        deckBridge.drawnCard = { drawnCard }
         deckBridge.stepToUnanswered = { stepQuestion(1, unpicked: true, keyboard: false) }
         deckBridge.prepareSend = { target in await prepareSwipeSend(target) }
         deckBridge.runDirectAction = { action in runMenuDirectAction(action) }
@@ -386,7 +387,7 @@ extension PhoneCardPane {
             if let picked = reviewPick(action) { value["reviewModel"] = picked.sent }
             let args: [PhoneJSON] = [
                 .string(card.id), action["id"], .string("chrome"),
-                .object(value),
+                PhoneBuildMenu.carry(.object(value), buildPicks(action)),
                 card.submission(reading: reading, fresh: snapshot.fresh),
             ]
             return PhoneSwipePreparedSend(
@@ -454,18 +455,7 @@ extension PhoneCardPane {
     /// Runs a popover menu row whose button has special handling (`onMac` or Secrets approval/save/bring).
     func runMenuDirectAction(_ action: PhoneJSON) {
         guard host.cardReady else { return }
-        if !card.isPast, let secrets, let use = secrets.use(card: card.id, answers: host.reading["answers"].list) {
-            let choice = secrets.choice(action["id"].text, for: use)
-            if let words = choice.notice(computer: session.mac.name, approvers: secrets.approvals?.approvers) {
-                host.notice = words
-            } else if choice == .deny && secrets.shares(card: card.id) {
-                choose(action)
-            } else {
-                decide { try await secrets.decide(choice, use, card: card.id, pass: action["id"].text, answers: host.reading["answers"].list) }
-            }
-            return
-        }
-        choose(action)
+        if let secrets, PhoneSecrets.asksUse(card) { pressUse(action, secrets) } else { choose(action) }
     }
 
     func loadPhotos() async {
