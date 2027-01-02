@@ -187,14 +187,14 @@ index 36dd4d1f6dbf758f241c0a95d676c4418be7e9ab..49df996f7150423f63f462b62a5eded3
      appendThinkingLevelChange(thinkingLevel: string): string;
      /** Append a model change as child of current leaf, then advance leaf. Returns entry id. */
 diff --git a/dist/core/session-manager.js b/dist/core/session-manager.js
-index af9485d5f5c231c3e685695e58bfbef852b8bb66..7d7e86d3461831ba8c0e06158b8a01e76e13dc8f 100644
+index af9485d5f5c231c3e685695e58bfbef852b8bb66..21a3104fd2b0a9c8e2bd1b60540f5aa071b8d506 100644
 --- a/dist/core/session-manager.js
 +++ b/dist/core/session-manager.js	
 @@ -1,6 +1,6 @@
  import { getCurrentSystemMessage, uuidv7, } from "@earendil-works/pi-ai";
  import { randomUUID } from "crypto";
 -import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync, } from "fs";
-+import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, truncateSync, writeFileSync, } from "fs";
++import { appendFileSync, closeSync, createReadStream, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, truncateSync, writeFileSync, } from "fs";
  import { readdir, stat } from "fs/promises";
  import { basename, dirname, join } from "path";
  import { createInterface } from "readline";
@@ -308,7 +308,7 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..7d7e86d3461831ba8c0e06158b8a01e7
      fileEntries = [];
      byId = new Map();
      labelsById = new Map();
-@@ -823,39 +860,136 @@ export class SessionManager {
+@@ -823,39 +860,145 @@ export class SessionManager {
      _persist(entry) {
          if (!this.persist || !this.sessionFile)
              return;
@@ -351,11 +351,21 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..7d7e86d3461831ba8c0e06158b8a01e7
 -            appendFileSync(this.sessionFile, `${JSON.stringify(entry)}\n`);
 +            const file = this.sessionFile;
 +            const line = `${JSON.stringify(entry)}\n`;
-+            const offset = existsSync(file) ? statSync(file).size : 0;
-+            this._writeWhole(() => appendFileSync(file, line), { file, first: false, offset });
++            // Opened first: a refusal here wrote nothing, so there is nothing to take back from what stands there.
++            const fd = openSync(file, "a");
++            const offset = fstatSync(fd).size;
++            this._writeWhole(() => {
++                try {
++                    writeFileSync(fd, line);
++                }
++                finally {
++                    closeSync(fd);
++                }
++            }, { file, first: false, offset });
 +            savedEntryListener?.({ entry, file, line, offset });
-+        }
-+    }
+         }
+     }
+-    _appendEntry(entry) {
 +    /**
 +     * A full disk can take part of a write before it refuses it. A new file left behind would refuse the next
 +     * try as already there, and half a line would swallow the line after it and cut off the history before it.
@@ -363,7 +373,7 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..7d7e86d3461831ba8c0e06158b8a01e7
 +    _writeWhole(write, undo) {
 +        try {
 +            write();
-         }
++        }
 +        catch (error) {
 +            this.undoRefused = undo;
 +            try {
@@ -421,8 +431,7 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..7d7e86d3461831ba8c0e06158b8a01e7
 +    /** Settles with the save of a message appended `aside`; undefined when the file holds every message. */
 +    whenSaved() {
 +        return this._saving?.saved;
-     }
--    _appendEntry(entry) {
++    }
 +    _appendEntry(entry, aside = false) {
 +        if (this._saving) {
 +            this._saving.wait();
@@ -461,7 +470,7 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..7d7e86d3461831ba8c0e06158b8a01e7
              throw error;
          }
      }
-@@ -864,8 +998,9 @@ export class SessionManager {
+@@ -864,8 +1007,9 @@ export class SessionManager {
       * Reason: we want these to be top-level entries in the session, not message session entries,
       * so it is easier to find them.
       * These need to be appended via appendCompaction() and appendBranchSummary() methods.
@@ -472,7 +481,7 @@ index af9485d5f5c231c3e685695e58bfbef852b8bb66..7d7e86d3461831ba8c0e06158b8a01e7
          const entry = {
              type: "message",
              id: generateId(this.byId),
-@@ -873,7 +1008,7 @@ export class SessionManager {
+@@ -873,7 +1017,7 @@ export class SessionManager {
              timestamp: new Date().toISOString(),
              message,
          };
