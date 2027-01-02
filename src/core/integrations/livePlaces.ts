@@ -53,7 +53,11 @@ export const LIVE_PLACES = {
    * words due there say the folder goes.
    */
   "antigravity-store": { by: "program", root: "task", paths: ["sessions/antigravity/**"] },
-  /** A crewmate's record of its conversation, the app's copy of a Claude session included. */
+  /**
+   * A crewmate's record of its conversation, including the app's durable copy
+   * of a Claude session and the copied `<sessionId>/subagents/` and
+   * `<sessionId>/tool-results/` files preserved by `pruneRetiredWorktreeFolders`.
+   */
   "crew-conversation": { by: "conversation", root: "task", paths: ["sessions/**"] },
   /** The Claude client's transcript of a session and what it saved beside it. */
   "claude-transcript": {

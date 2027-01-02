@@ -251,7 +251,17 @@ a turn the purge cuts adds no line to the digest of recent turns,
 and the line about a turn its time limit cut goes unsaid.
 `src/core/orchestrator/firstmateOwnTurns.bounded.test.ts` runs the purge against every place such a message can be,
 and `src/core/orchestrator/commandWaits.test.ts` against every point of a command's run.
-The Claude client's own copies under `~/.claude/projects/`, and under `projects/` in each Claude account's own folder, stay; the client sweeps those after 30 days (`docs/claude-client.md`).
+The Claude client's own copies under `~/.claude/projects/` and the first mate's folders stay untouched.
+Crew sessions run with `settingSources: []`, so the client's 30-day retention sweep skips them (`docs/claude-client.md`).
+For Infinitary-managed `~/.claude-infinitary-*` account folders on both the first mate's computer and each computer that runs work,
+`RetiredClaudeWorktreeFolders` (`src/core/claude/pruneRetiredWorktreeFolders.ts`) removes a retired worktree's project folder at start-up,
+once an hour,
+and when a task closes,
+failing closed unless all four conditions hold:
+the folder sits in an Infinitary-managed account folder and encodes a retired worktree path under `worktreesDir` that no longer exists and is neither live nor pooled;
+its task is closed with no open session;
+every session JSONL matches the app's durable copy by size and SHA-256 right before removal with no newer copy in another Claude folder;
+and every file under `<sessionId>/subagents/` and `<sessionId>/tool-results/` is first copied beside the app's durable copy under `sessions/<sessionId>/` and verified by size and SHA-256.
 `src/core/tasks/closedTaskFiles.test.ts` holds the rule over a scratch userData.
 
 ## A resting task's files
@@ -817,7 +827,7 @@ A place no conversation keeps must be given a pass of its own, or the app does n
 
 | Place | What it keeps | When its words go |
 | --- | --- | --- |
-| `crew-conversation` | A crewmate's saved conversation, `crewmates/<taskId>/sessions/`. | With its task's visit. |
+| `crew-conversation` | A crewmate's saved conversation, `crewmates/<taskId>/sessions/` (and `work/tasks/<taskId>/sessions/` on a computer that runs work), including copied Claude `<sessionId>/subagents/` and `<sessionId>/tool-results/` files preserved when retired Claude worktree folders are pruned. | With its task's visit. |
 | `claude-transcript` | The Claude client's transcript and the outputs it saved beside it, under `projects/` in each login's own folder, every copy a move between accounts left included. | With the visit of the conversation it belongs to. |
 | `firstmate-conversation` | `firstmate/sessions/`, `firstmate/claude/` and a retired `supervision/sessions/`. | With the first mate's visit. |
 | `command-output`, `long-answer`, `client-output` | The outputs saved apart from a conversation, below. | With its task's visit. |

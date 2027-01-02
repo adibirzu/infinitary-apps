@@ -10,8 +10,10 @@ import {
   type KeptFilesView,
 } from "@shared/keptFiles";
 import type { WorkOrderResponse } from "@shared/work";
+import { defaultClaudeConfigDir } from "../claude/claudeQuota";
+import { RetiredClaudeWorktreeFolders } from "../claude/pruneRetiredWorktreeFolders";
 import type { Ticker } from "../orchestrator/ticker";
-import type { AppPaths } from "../paths";
+import { type AppPaths, crewmateSessionsDir } from "../paths";
 import type { PlacedSessions } from "../placed/placedSessions";
 import type { WorkDevices } from "../placed/workDevices";
 import type { SettingsStore } from "../storage/settingsStore";
@@ -23,7 +25,7 @@ import { KeptWorkingFiles, type KeptWorkingFilesOptions } from "./keptWorkingFil
 import type { LeftoverPrograms } from "./leftoverPrograms";
 import { noteMounts } from "./mountNotes";
 import { RESTING_PASS_MS, type RestingTask, RestingTaskFiles } from "./restingTaskFiles";
-import type { TaskService } from "./taskService";
+import { TaskService } from "./taskService";
 import {
   TaskTempFiles,
   type TaskTempFilesOptions,
@@ -97,7 +99,12 @@ export function startHomeTaskFiles(
     work: Pick<WorkDevices, "onWorkDevice" | "inReach" | "ask" | "version">;
   },
   homeName: () => string,
-  supervisor: { sessions: { conversationBusy(taskId: string): boolean } },
+  supervisor: {
+    sessions: {
+      conversationBusy(taskId: string): boolean;
+      hasOpenSession?: (taskId: string) => boolean;
+    };
+  },
   jobs: { hasRunningJobs(taskId: string): boolean },
   {
     paths,
@@ -110,10 +117,12 @@ export function startHomeTaskFiles(
     outsideReads,
     holds,
     awayCopies,
+    claudeTerminalFolder,
   }: {
     paths: ClosedTaskFilesOptions["paths"] &
       KeptWorkingFilesOptions["paths"] &
-      Pick<AppPaths, "worktreesDir">;
+      Pick<AppPaths, "worktreesDir"> &
+      Partial<Pick<AppPaths, "worktreePoolDir" | "firstmateHomeDir" | "supervisionHomeDir">>;
     tasks: ClosedTaskFilesOptions["tasks"] &
       TaskTempFilesOptions["tasks"] &
       Pick<TaskService, "listLive" | "archive">;
@@ -133,6 +142,7 @@ export function startHomeTaskFiles(
     outsideReads: KeptWorkingFilesOptions["outside"];
     holds?: ClosedTaskFilesOptions["holds"];
     awayCopies?: TaskTempFilesOptions["awayCopies"];
+    claudeTerminalFolder?: () => string;
   },
 ): KeptFilesControl {
   const removals = {
@@ -242,6 +252,36 @@ export function startHomeTaskFiles(
   });
   void restingTaskFiles.settle();
   ticker.register("resting-task-files", RESTING_PASS_MS, () => restingTaskFiles.sweep());
+  // Retired worktree project folders under Infinitary-managed ~/.claude-infinitary-*
+  // account folders (docs/task-retention.md): fail-closed pass at startup,
+  // hourly, and when a task closes.
+  const retiredClaudeFolders = new RetiredClaudeWorktreeFolders({
+    terminalFolder: claudeTerminalFolder ?? (() => defaultClaudeConfigDir()),
+    worktreesDir: paths.worktreesDir,
+    ...(paths.worktreePoolDir ? { worktreePoolDir: paths.worktreePoolDir } : {}),
+    liveWorktreeDirs: () =>
+      tasks.listLive().flatMap(({ worktreeDir }) => (worktreeDir ? [worktreeDir] : [])),
+    protectedWorkDirs: [
+      ...(paths.firstmateHomeDir ? [paths.firstmateHomeDir] : []),
+      ...(paths.supervisionHomeDir ? [paths.supervisionHomeDir] : []),
+    ],
+    isTaskClosed: (taskId) => {
+      const record = tasks.get(taskId);
+      return Boolean(record && TaskService.isClosed(record));
+    },
+    hasOpenSession: (taskId) =>
+      supervisor.sessions.hasOpenSession
+        ? supervisor.sessions.hasOpenSession(taskId)
+        : supervisor.sessions.conversationBusy(taskId),
+    taskSessionsDir: (taskId) => crewmateSessionsDir(paths, taskId),
+    trashDir: paths.worktreeTrashDir,
+    deleteInBackground: (dir) => workspace.deleteInBackground(dir),
+  });
+  void retiredClaudeFolders.sweep();
+  tasks.onChange((event) => {
+    if (event.kind === "closed") void retiredClaudeFolders.sweep();
+  });
+  ticker.register("retired-claude-folders", 60 * 60 * 1000, () => retiredClaudeFolders.sweep());
   // The row's counts of what each length would delete include the files
   // kept on other computers, so a shorter choice says all that goes.
   const view = (): KeptFilesView => {

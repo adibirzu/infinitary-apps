@@ -643,6 +643,16 @@ export class SessionHost {
   }
 
   /**
+   * Whether `task` currently has an open, opening, or running session on
+   * this computer (`pruneRetiredWorktreeFolders`).
+   */
+  hasOpenSession(task: string): boolean {
+    const held = this.held.get(task);
+    if (!held) return false;
+    return held.session !== null || held.opening !== null || held.state.running !== undefined;
+  }
+
+  /**
    * What this computer knows of the conversation now, for the rules both
    * sides share (`conversationBusy`). Its live session follows Claude's or
    * Pi's own start and stop signals (INF-2332), so it answers for a

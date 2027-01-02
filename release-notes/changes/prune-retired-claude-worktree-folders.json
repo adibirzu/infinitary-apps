@@ -1,0 +1,17 @@
+{
+  "entries": [
+    {
+      "id": "prune-retired-claude-worktree-folders",
+      "kind": "fix",
+      "area": "subscriptions",
+      "title": "Retired Claude task folders are cleaned up after their copies are verified",
+      "body": "When a closed task's working copy is gone and no session is open, Infinitary now cleans up its leftover folder inside each Infinitary-managed Claude account folder on both your main computer and computers that run work. Before removing a folder, the app checks that every session file matches its saved copy byte for byte with no newer copy in another account folder, copies any helper transcripts and tool results beside the saved copy, and verifies those too. Your own terminal Claude folder and first mate folders are never touched.",
+      "noPicture": "This cleans up retired Claude account folders in the background and changes no screen.",
+      "noDocsSite": "This fixes background disk growth inside Infinitary-managed Claude account folders with no change to settings or user-facing docs.",
+      "provenance": {
+        "origin": "change"
+      }
+    }
+  ],
+  "exclusions": []
+}

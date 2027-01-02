@@ -1542,6 +1542,14 @@ export class CrewSessions {
   }
 
   /**
+   * Whether the task currently has an open, opening, or moving session on
+   * this computer (`pruneRetiredWorktreeFolders`).
+   */
+  hasOpenSession(taskId: string): boolean {
+    return this.core.tasks.has(taskId) || this.core.moves.isMoving(taskId);
+  }
+
+  /**
    * A crewmate in a turn, opening, settling or moving, or with work of its
    * client's own still running: its conversation's files are not to be
    * written by anyone else now (`SavedOutsideData`).

@@ -17,6 +17,7 @@ import { resolvePlacedClaudePolicyFixture } from "../claude/claudeAccess";
 import { claudeReportingDeps } from "../claude/claudeCostPolicy";
 import { claudePersonSetupDeps } from "../claude/claudePersonEnv";
 import { defaultClaudeConfigDir } from "../claude/claudeQuota";
+import { RetiredClaudeWorktreeFolders } from "../claude/pruneRetiredWorktreeFolders";
 import { createClaudeSessionFactory } from "../claude/session";
 import { computerEnvironments } from "../environments/computerEnvironments";
 import { protectedPlaces } from "../files/fileReach";
@@ -653,6 +654,26 @@ export async function startConversations(options: {
       log(`${task}'s marked caches stay: ${englishOf(mountsSaid(mounts))}`),
   });
   void restingTaskFiles.settle();
+  // Retired worktree project folders under this computer's Infinitary-managed
+  // ~/.claude-infinitary-* account folders (docs/task-retention.md): shared
+  // fail-closed owner with the home computer.
+  const retiredClaudeFolders = new RetiredClaudeWorktreeFolders({
+    terminalFolder: () => defaultClaudeConfigDir(),
+    worktreesDir: copies.worktreesDir,
+    worktreePoolDir: join(options.dataDir, "worktree-pool"),
+    liveWorktreeDirs: () =>
+      tasks
+        .list()
+        .filter((task) => !tasks.state(task).closed)
+        .map((task) => tasks.folders(task).work),
+    isTaskClosed: (taskId) => tasks.has(taskId) && tasks.state(taskId).closed,
+    hasOpenSession: (taskId) => held.hasOpenSession(taskId),
+    taskSessionsDir: (taskId) => tasks.folders(taskId).sessions,
+    trashDir: join(options.dataDir, "worktree-trash"),
+    log,
+  });
+  void retiredClaudeFolders.sweep();
+  ticker.register("retired-claude-folders", 60 * 60 * 1000, () => retiredClaudeFolders.sweep());
   // What a closed task's container left here, once the start's own work is done.
   void environments
     ?.sweep((task) => tasks.open().includes(task))
